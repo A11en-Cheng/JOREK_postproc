@@ -35,6 +35,32 @@ pip install -e .
 `jorek015800.h5`。`--iplane` 是 `--plane` 的兼容别名；HDF5 支持可通过
 `pip install -e '.[hdf5]'` 安装。
 
+## 工作流配置模式（TOML）
+
+需要一次生成多种图，或先调用 JOREK 的 Fortran `jorek2_postproc` 生成数据再绘图时，
+可以把任务参数写入工作目录下的 TOML 文件（完整示例见
+[`workflow.example.toml`](workflow.example.toml)），然后一条命令执行：
+
+```bash
+python -m jorek_postproc run workflow.toml --list       # 查看任务列表
+python -m jorek_postproc run workflow.toml --dry-run    # 只打印计划与 postproc 命令脚本
+python -m jorek_postproc run workflow.toml              # 执行全部任务
+python -m jorek_postproc run workflow.toml --only heatflux_2d
+python -m jorek_postproc run workflow.toml --emit-only  # 只生成 postproc 命令脚本文件
+```
+
+- 支持的任务类型：`plot_set`（2D 展开图）、`standard`（3D surface/scatter）、
+  `energy_impact`、`jorek2_postproc`（任意 Fortran postproc 命令脚本）。
+- 绘图任务设置 `use_jorek2_postproc = true` 时，会先在 `[jorek2_postproc].run_dir`
+  中调用 `jorek2_postproc` 生成边界量数据，再自动定位产物并绘图；此时
+  `boundary_file` 可省略（`[jorek2_postproc]` 的 `expressions`、`boundary_args`、
+  `nsub_bnd` 等可配置 postproc 行为）。
+- `jorek2_postproc` 可执行文件查找顺序：配置项 `binary` → 环境变量
+  `JOREK2_POSTPROC` → `PATH` → `~/JOREK_code/*/jorek2_postproc`。若尚未编译，
+  可在 JOREK 仓库中执行 `make jorek2_postproc`。
+- 相对路径一律相对于 TOML 配置文件所在目录解析；`timesteps` 支持数组和
+  `"起:止[:步长]"` 范围写法。
+
 ## 目录结构
 
 - `jorek_postproc/`: 核心包，包含 IO、重整(Reshaping)、位形(Geometry)、绘图(Plotting) 等模块

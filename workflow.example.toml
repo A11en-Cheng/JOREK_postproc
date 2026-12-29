@@ -1,0 +1,102 @@
+# ============================================================
+# JOREK 后处理工作流配置示例
+#
+# 用法:
+#   python -m jorek_postproc run workflow.example.toml --list
+#   python -m jorek_postproc run workflow.example.toml --dry-run
+#   python -m jorek_postproc run workflow.example.toml
+#
+# 相对路径均相对于本配置文件所在目录解析。
+# ============================================================
+
+[project]
+device = "EXL50U"
+output_dir = "workflow_output"
+
+[defaults]
+log_norm = true
+find_max = true
+dpi = 300
+
+[jorek2_postproc]
+# 以下设置仅在任务使用 use_jorek2_postproc = true
+# 或 type = "jorek2_postproc" 时生效。
+# run_dir 是 JOREK 运行目录，需包含 namelist 文件（默认名为 input）
+# 以及 jorekXXXXXX.h5 / restart 文件。
+run_dir = "/path/to/jorek_run"
+namelist = "input"
+units = "jorek"                 # "jorek" / "si" / "none"
+postproc_dir = "postproc"
+# binary = ""                   # 留空时自动搜索 JOREK2_POSTPROC 环境变量、PATH、~/JOREK_code/*/jorek2_postproc
+# expressions = ["R", "Z", "phi", "theta", "Psi_N"]
+# boundary_args = ["-3.1415", "3.1415", "1080"]  # 传给 boundary_quantities；省略则仅输出 phi=0 单平面
+# nsub_bnd = 4
+# launcher = ""                 # 例如 "mpirun -np 1"，留空直接运行二进制
+# timeout = 600                 # 超时时间（秒）
+
+# ------------------------------------------------------------
+# 任务 1: 2D 展开图；先用 jorek2_postproc 生成边界量数据再画图
+# ------------------------------------------------------------
+[[tasks]]
+name = "heatflux_2d"
+type = "plot_set"
+timesteps = [4200, 4650]
+data_name = "heatF_tot_cd"
+use_jorek2_postproc = true
+xpoints = [0.73, -0.877, 0.73, 0.877]
+# use_jorek_h5 = { time = 4200, plane = 9, field = "rho" }  # 左图叠加 jorek004200.h5 场
+
+# ------------------------------------------------------------
+# 任务 2: 3D 表面/散点图；直接使用已有边界量数据文件
+# ------------------------------------------------------------
+[[tasks]]
+name = "heatflux_3d"
+type = "standard"
+timesteps = [4200]
+data_name = "heatF_tot_cd"
+boundary_file = "/home/ac_desktop/syncfiles/postproc_152/boundary_quantities_s04200.dat"
+dim = "3d"
+overall = true
+# plot_scatter = true           # 与 plot_surface 互斥，设为 true 可改为散点图
+
+# ------------------------------------------------------------
+# 任务 3: 能量冲击分析（timesteps 支持 "start:stop:step" 范围写法）
+# ------------------------------------------------------------
+[[tasks]]
+name = "energy_impact"
+type = "energy_impact"
+timesteps = "4200:4680:240"
+data_name = "heatF_tot_cd"
+boundary_file = "/home/ac_desktop/syncfiles/postproc_152/boundary_quantities_s04200.dat"
+dim = "2d"
+limits = [1e5, 3e8]
+
+# ------------------------------------------------------------
+# 任务 4: 任意 jorek2_postproc 命令
+#   setup: 加载 namelist 后、for 循环前执行的命令
+#   body : for step ... do 循环体内执行的命令
+# ------------------------------------------------------------
+[[tasks]]
+name = "flux_surfaces"
+type = "jorek2_postproc"
+timesteps = [4200]
+# 也可在任务内覆盖全局 [jorek2_postproc] 的 run_dir/binary/namelist/units 等设置
+postproc_dir = "postproc_fluxsurfaces"
+setup = [
+    "set surfaces 100",
+]
+body = [
+    "fluxsurfaces",
+]
+
+# 也可以用 script 直接给出完整 postproc 命令脚本（优先级高于 setup/body）:
+# script = """
+# namelist input
+# jorek-units
+# set_postproc_dir postproc_custom
+# for step 4200 do
+#   expressions R Z phi theta Psi_N
+#   boundary_quantities
+# done
+# exit
+# """

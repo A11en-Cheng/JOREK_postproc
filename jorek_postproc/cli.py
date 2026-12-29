@@ -124,7 +124,7 @@ def process_single_timestep(conf: cfg.ProcessingConfig):
         plotting_config = PlottingConfig(
             log_norm=conf.log_norm,
             cmap='viridis',
-            dpi=300,
+            dpi=getattr(conf, "dpi", 300),
             data_limits=conf.data_limits,
             find_max=conf.find_max,
             plot_max_slice=conf.plot_max_slice,
@@ -266,6 +266,12 @@ def main():
     """
     主函数
     """
+    argv = sys.argv[1:]
+    if argv and argv[0] == "run":
+        from .workflow import workflow_cli
+
+        sys.exit(workflow_cli(argv[1:]))
+
     try:
         INTERACTIVE_DEBUG = False 
         

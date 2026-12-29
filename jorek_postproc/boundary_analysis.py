@@ -59,16 +59,18 @@ def run_boundary_analysis(conf: cfg.ProcessingConfig):
         block_data = blocks[ts_str]
 
         jorek_h5_field = None
-        if conf.use_jorek_h5 is not None:
-            h5_time = str(conf.use_jorek_h5).zfill(6)
-            h5_path = os.path.join(
-                os.getcwd(),
-                f"jorek{h5_time}.h5",
-            )
-            if not os.path.exists(h5_path):
-                raise FileNotFoundError(
-                    f"JOREK HDF5 file for time label {conf.use_jorek_h5} not found: {h5_path}"
+        h5_path_override = getattr(conf, "jorek_h5_path", None)
+        if h5_path_override is not None or conf.use_jorek_h5 is not None:
+            if h5_path_override is not None:
+                h5_path = h5_path_override
+            else:
+                h5_time = str(conf.use_jorek_h5).zfill(6)
+                h5_path = os.path.join(
+                    os.getcwd(),
+                    f"jorek{h5_time}.h5",
                 )
+            if not os.path.exists(h5_path):
+                raise FileNotFoundError(f"JOREK HDF5 file not found: {h5_path}")
             jorek_h5_field = load_jorek_h5_field(h5_path, conf.iplane, conf.field)
         
         # Filter zero rows
@@ -130,7 +132,7 @@ def run_boundary_analysis(conf: cfg.ProcessingConfig):
         plotting_config = PlottingConfig(
             log_norm=conf.log_norm,
             cmap='viridis', # Better for heat flux usually
-            dpi=300,
+            dpi=getattr(conf, "dpi", 300),
             data_limits=conf.data_limits,
             find_max=conf.find_max,
             plot_max_slice=conf.plot_max_slice,

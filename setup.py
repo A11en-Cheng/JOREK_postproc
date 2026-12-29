@@ -47,6 +47,7 @@ setup(
         "numpy>=1.19.0",
         "matplotlib>=3.1.0",
         "scipy>=1.5.0",
+        "tomli>=1.1.0; python_version < '3.11'",
     ],
     extras_require={
         "hdf5": ["h5py>=2.10.0"],

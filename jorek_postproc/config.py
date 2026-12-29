@@ -75,6 +75,8 @@ class ProcessingConfig:
     use_jorek_h5: Optional[str] = None
     iplane: int = 1
     field: str = 'psi'
+    dpi: int = 300
+    jorek_h5_path: Optional[str] = None
 
     def __post_init__(self):
         """
@@ -118,6 +120,10 @@ def create_parser() -> argparse.ArgumentParser:
   jorek_postproc -f boundary_quantities_s04200.dat -t 4200 --dim 3d
   jorek_postproc -f boundary_quantities.dat -t 5000 --mode plot_set --use_arc_length
   jorek_postproc -f boundary_quantities.dat -m energy_impact --dim 2d --log_norm
+
+工作流配置模式:
+  python -m jorek_postproc run workflow.toml
+  python -m jorek_postproc run workflow.toml --dry-run
         """
     )
     

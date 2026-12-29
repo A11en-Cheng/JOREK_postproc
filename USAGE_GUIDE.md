@@ -402,4 +402,74 @@ python -m jorek_postproc.cli -f <文件路径> -t <时间步> -n <变量名> [�
 - `--log_norm`: (可选) 是否对绘图启用对数分布着色（处理相差悬殊的数值级必备）
 - `--limits`: (可选) 限定物理量上下限（如 `--limits 1e5 3e8`）
 - `-o, --output`: (可选) 图片导出目录
-- `--debug`: (可选) 开启详细调试打印信息 
+- `--debug`: (可选) 开启详细调试打印信息
+
+## 工作流配置模式（TOML）
+
+除了逐次传命令行参数，还可以把一次任务写成 TOML 配置文件放在工作目录中，
+再统一运行。完整模板见仓库根目录的 `workflow.example.toml`。
+
+**基本语法**:
+```bash
+python -m jorek_postproc run workflow.toml [--list] [--dry-run] [--emit-only] [--only NAME ...]
+```
+
+- `--list`: 列出配置中的任务和展开后的时间步。
+- `--dry-run`: 只打印任务参数和将执行的 `jorek2_postproc` 命令脚本，不执行任何操作。
+- `--emit-only`: 只为 postproc 相关任务生成命令脚本文件（写入任务输出目录），不执行。
+- `--only NAME [NAME ...]`: 只运行指定名称的任务。
+
+**配置结构**:
+
+```toml
+[project]
+device = "EXL50U"
+output_dir = "workflow_output"
+
+[defaults]              # 合并到所有绘图任务，可被任务内设置覆盖
+log_norm = true
+find_max = true
+dpi = 300
+
+[jorek2_postproc]       # jorek2_postproc 默认设置
+run_dir = "/path/to/jorek_run"   # 含 namelist input 与 jorek*.h5/restart 的目录
+namelist = "input"
+units = "jorek"         # "jorek" / "si" / "none"
+postproc_dir = "postproc"
+# binary = "/path/to/jorek2_postproc"  # 留空则自动搜索
+# boundary_args = ["-3.1415", "3.1415", "1080"]
+# expressions = ["R", "Z", "phi", "theta", "Psi_N"]
+
+[[tasks]]
+name = "heatflux_2d"
+type = "plot_set"       # plot_set | standard | energy_impact | jorek2_postproc
+timesteps = [4200, 4650] # 也支持 "4200:4680:240" 范围字符串
+data_name = "heatF_tot_cd"
+use_jorek2_postproc = true   # true: 先用 postproc 生成数据；随后自动定位 boundary_quantities*.dat
+
+[[tasks]]
+name = "heatflux_3d"
+type = "standard"
+timesteps = [4200]
+boundary_file = "postproc/boundary_quantities_s04200.dat"
+dim = "3d"
+overall = true
+```
+
+**任务类型**:
+- `plot_set`: 2D 展开图 + JOREK HDF5 叠加（可选 `use_jorek_h5 = { time = 4200, plane = 9, field = "rho" }`）。
+- `standard`: 3D surface（默认）或散点图（`plot_scatter = true`）。
+- `energy_impact`: 能量冲击分析（`dim` 默认 `2d`）。
+- `jorek2_postproc`: 执行任意 postproc 命令脚本，用 `setup`（循环前命令）和
+  `body`（`for step ... do` 循环体命令）描述，也可用 `script` 直接给出完整脚本文本。
+
+**与 jorek2_postproc 集成**:
+- 绘图任务设置 `use_jorek2_postproc = true` 时，工作流自动生成
+  `boundary_quantities` 命令脚本（表达式自动包含 `R Z phi theta` 及任务的
+  `data_name`），在 `run_dir` 下以子进程方式调用 `jorek2_postproc`，保存脚本与日志到
+  任务输出目录，然后自动定位生成的 `boundary_quantities*.dat` 并绘图。
+- `jorek2_postproc` 可执行文件查找顺序：配置 `binary` → 环境变量 `JOREK2_POSTPROC`
+  → `PATH` → `~/JOREK_code/*/jorek2_postproc`；也可以在 `[jorek2_postproc]` 中设置
+  `launcher = "mpirun -np 1"` 指定启动方式。
+- 相对路径均相对于 TOML 配置文件所在目录解析；若设置了任务的 `boundary_file`，
+  工作流也会尝试相对于 `run_dir` 解析。

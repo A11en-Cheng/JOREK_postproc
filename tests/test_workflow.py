@@ -261,6 +261,76 @@ class TestLoadWorkflow:
             with pytest.raises(WorkflowConfigError):
                 load_workflow(path)
 
+    def test_data_names_validation(self, tmp_path):
+        path = _write_config(
+            tmp_path,
+            """
+            [[tasks]]
+            name = "t"
+            type = "plot_set"
+            timesteps = [4200]
+            boundary_file = "data.dat"
+            data_names = ["heatF_total", "heatF_tot_cd", "heatF_tot_cv"]
+            """,
+        )
+        wf = load_workflow(path)
+        assert wf.tasks[0]["data_names"] == [
+            "heatF_total",
+            "heatF_tot_cd",
+            "heatF_tot_cv",
+        ]
+
+        bad_bodies = [
+            """
+            [[tasks]]
+            name = "t"
+            type = "plot_set"
+            timesteps = [4200]
+            boundary_file = "data.dat"
+            data_name = "a"
+            data_names = ["b"]
+            """,
+            """
+            [[tasks]]
+            name = "t"
+            type = "plot_set"
+            timesteps = [4200]
+            boundary_file = "data.dat"
+            data_names = []
+            """,
+            """
+            [[tasks]]
+            name = "t"
+            type = "plot_set"
+            timesteps = [4200]
+            boundary_file = "data.dat"
+            data_names = ["a", 1]
+            """,
+        ]
+        for body in bad_bodies:
+            bad_path = _write_config(tmp_path, body)
+            with pytest.raises(WorkflowConfigError):
+                load_workflow(bad_path)
+
+    def test_data_name_list_and_default_override(self, tmp_path):
+        path = _write_config(
+            tmp_path,
+            """
+            [defaults]
+            data_name = "default_quantity"
+
+            [[tasks]]
+            name = "t"
+            type = "plot_set"
+            timesteps = [4200]
+            boundary_file = "data.dat"
+            data_name = ["a", "b", "a"]
+            """,
+        )
+        wf = load_workflow(path)
+        merged = wf_mod._merged_task(wf, wf.tasks[0])
+        assert wf_mod._task_data_names(merged) == ["a", "b"]
+
     def test_missing_file(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             load_workflow(tmp_path / "nope.toml")
@@ -286,6 +356,14 @@ class TestBoundaryExpressions:
         assert wf_mod._boundary_expressions(
             {"use_arc_length": True}, {"expressions": ["R", "Z", "theta"]}, "q"
         ) == ["R", "Z", "theta", "q"]
+
+    def test_multiple_data_names(self):
+        assert wf_mod._boundary_expressions(
+            {"use_arc_length": True}, {}, ["heatF_total", "heatF_tot_cd"]
+        ) == ["R", "Z", "phi", "Psi_N", "heatF_total", "heatF_tot_cd"]
+        assert wf_mod._boundary_expressions(
+            {"use_arc_length": False}, {}, ["a", "b"]
+        ) == ["R", "Z", "phi", "theta", "Psi_N", "a", "b"]
 
 
 class TestParallelHelpers:
@@ -594,6 +672,34 @@ class TestBuildProcessingConfig:
         with pytest.raises(WorkflowConfigError):
             build_processing_config(wf, merged, data_file, tmp_path / "out")
 
+    def test_build_processing_config_selects_data_name(self, tmp_path):
+        data_file = tmp_path / "data.dat"
+        data_file.write_text("", encoding="utf-8")
+        path = _write_config(
+            tmp_path,
+            """
+            [[tasks]]
+            name = "multi"
+            type = "plot_set"
+            timesteps = [4200]
+            boundary_file = "data.dat"
+            data_names = ["heatF_total", "heatF_tot_cd"]
+            """,
+        )
+        wf = load_workflow(path)
+        merged = wf_mod._merged_task(wf, wf.tasks[0])
+        conf_default = build_processing_config(wf, merged, data_file, tmp_path / "out")
+        assert conf_default.data_name == "heatF_total"
+        conf_cd = build_processing_config(
+            wf,
+            merged,
+            data_file,
+            tmp_path / "out" / "heatF_tot_cd",
+            data_name="heatF_tot_cd",
+        )
+        assert conf_cd.data_name == "heatF_tot_cd"
+        assert Path(conf_cd.output_dir) == tmp_path / "out" / "heatF_tot_cd"
+
     def test_use_arc_length_default_true_and_override(self, tmp_path):
         data_file = tmp_path / "data.dat"
         data_file.write_text("", encoding="utf-8")
@@ -731,6 +837,90 @@ class TestRunWorkflow:
         assert captured["task_type"] == "plot_set"
         assert Path(captured["conf"].file_path).name == "boundary_quantities_s04200.dat"
         assert (tmp_path / "workflow_output" / "t1" / "postproc_t1.txt").is_file()
+
+    def test_multi_data_names_single_postproc_and_separate_outputs(
+        self, tmp_path, monkeypatch
+    ):
+        (tmp_path / "run").mkdir()
+        path = _write_config(
+            tmp_path,
+            """
+            [project]
+            output_dir = "out"
+
+            [jorek2_postproc]
+            run_dir = "run"
+
+            [[tasks]]
+            name = "multi"
+            type = "plot_set"
+            timesteps = [4200]
+            data_names = ["heatF_total", "heatF_tot_cd", "heatF_tot_cv"]
+            use_jorek2_postproc = true
+            """,
+        )
+        wf = load_workflow(path)
+        scripts = []
+
+        def fake_run(script_text, run_dir, **kwargs):
+            scripts.append(script_text)
+            postproc_line = next(
+                line
+                for line in script_text.splitlines()
+                if line.startswith("set_postproc_dir ")
+            )
+            postproc_dir = Path(postproc_line.split(None, 1)[1])
+            if not postproc_dir.is_absolute():
+                postproc_dir = Path(run_dir) / postproc_dir
+            postproc_dir.mkdir(parents=True, exist_ok=True)
+            output = postproc_dir / "boundary_quantities_s004200.dat"
+            output.write_text(
+                "# R Z phi Psi_N heatF_total heatF_tot_cd heatF_tot_cv\n"
+                "# time step #004200,  t_now =   1.000000E+00\n"
+                "1.0 2.0 0.0 1.0 10.0 20.0 30.0\n",
+                encoding="utf-8",
+            )
+            script_path = kwargs.get("script_path")
+            if script_path:
+                Path(script_path).parent.mkdir(parents=True, exist_ok=True)
+                Path(script_path).write_text(script_text, encoding="utf-8")
+            return PostprocResult(
+                returncode=0,
+                script_path=script_path,
+                log_path=kwargs.get("log_path"),
+            )
+
+        captured = []
+        monkeypatch.setattr(
+            wf_mod, "find_postproc_binary", lambda *a, **k: "/fake/postproc"
+        )
+        monkeypatch.setattr(wf_mod, "run_command_script", fake_run)
+        monkeypatch.setattr(
+            wf_mod,
+            "_execute_plot_task",
+            lambda conf, task_type: captured.append((conf, task_type)),
+        )
+
+        assert run_workflow(wf) == 0
+        assert len(scripts) == 1
+        assert (
+            "expressions R Z phi Psi_N heatF_total heatF_tot_cd heatF_tot_cv"
+            in scripts[0]
+        )
+        assert [conf.data_name for conf, _ in captured] == [
+            "heatF_total",
+            "heatF_tot_cd",
+            "heatF_tot_cv",
+        ]
+        out_root = tmp_path / "out" / "multi"
+        assert [Path(conf.output_dir) for conf, _ in captured] == [
+            out_root / "heatF_total",
+            out_root / "heatF_tot_cd",
+            out_root / "heatF_tot_cv",
+        ]
+        boundary_paths = {conf.file_path for conf, _ in captured}
+        assert len(boundary_paths) == 1
+        assert Path(next(iter(boundary_paths))).name == "boundary_quantities_s004200.dat"
 
     def test_existing_boundary_file_is_used_without_postproc(self, tmp_path, monkeypatch):
         data_file = tmp_path / "data.dat"

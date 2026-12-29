@@ -462,6 +462,14 @@ overall = true
 - `enabled = false` 的任务会在执行时跳过，汇总中标记为 `[SKIP]`，`--list` 中标记为 `[disabled]`。
 - 禁用任务仍会做基本的配置格式校验，方便之后直接改回 `true` 启用。
 
+**单任务多物理量 (`data_names`)**:
+- 一个任务要同时画多个物理量时，写 `data_names = ["heatF_total", "heatF_tot_cd", "heatF_tot_cv"]`
+  （与 `data_name` 互斥；也兼容 `data_name` 写成数组）。
+- 开启 `use_jorek2_postproc = true` 时，postproc 表达式会自动包含所有物理量列，只生成一份边界量数据；
+  随后对每个物理量分别构建绘图配置并出图。
+- 多物理量时各物理量的图输出到 `<任务输出目录>/<data_name>/` 子目录，避免文件名互相覆盖；
+  单物理量时保持原来直接输出到任务输出目录。
+
 **任务类型**:
 - `plot_set`: 2D 展开图 + JOREK HDF5 叠加（可选 `use_jorek_h5 = { time = 4200, plane = 9, field = "rho" }`）。
 - `standard`: 3D surface（默认）或散点图（`plot_scatter = true`）。
@@ -473,8 +481,8 @@ overall = true
 - 绘图任务设置 `use_jorek2_postproc = true` 时，工作流自动生成
   `boundary_quantities` 命令脚本，在 `run_dir` 下以子进程方式调用 `jorek2_postproc`，
   保存脚本与日志到任务输出目录，然后自动定位生成的 `boundary_quantities*.dat` 并绘图。
-  默认表达式为 `R Z phi Psi_N` 加任务的 `data_name`；若任务设置 `use_arc_length = false`
-  （使用 theta 模式），会自动补充 `theta` 列。
+  默认表达式为 `R Z phi Psi_N` 加任务的所有物理量名（`data_name` / `data_names`）；
+  若任务设置 `use_arc_length = false`（使用 theta 模式），会自动补充 `theta` 列。
 - 2D 展开图默认使用弧长（`use_arc_length = true`），弧长由重整化后的 R/Z 坐标直接计算，
   因此**不需要** `theta` 列；若显式设置 `use_arc_length = false`，则改用 `theta` 作为 Y 轴。
   CLI 对应选项为默认开启，可用 `--no_arc_length`（或 `--use_theta`）切回 theta 模式。

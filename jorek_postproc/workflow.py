@@ -75,6 +75,7 @@ COMMON_TASK_KEYS = {
     "enabled",
     "timesteps",
     "data_name",
+    "data_names",
     "device",
     "output_dir",
     "debug",
@@ -246,6 +247,45 @@ def normalize_timesteps(value: Any) -> List[str]:
     return result
 
 
+def _validate_data_names_list(value: Any, where: str) -> List[str]:
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)) or not value:
+        raise WorkflowConfigError(
+            "{} 必须是非空的字符串数组（或字符串）".format(where)
+        )
+    names: List[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise WorkflowConfigError(
+                "{} 中的每一项必须是非空字符串: {!r}".format(where, item)
+            )
+        name = item.strip()
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def _task_data_names(task: Dict[str, Any]) -> List[str]:
+    """Return the data quantity names of a task (supports data_name/data_names)."""
+    has_single = "data_name" in task
+    has_multi = "data_names" in task
+    if has_single and has_multi:
+        raise WorkflowConfigError(
+            "data_name 与 data_names 不能同时设置，请只保留其中一个"
+        )
+    if has_multi:
+        return _validate_data_names_list(task["data_names"], "data_names")
+    if has_single:
+        raw = task["data_name"]
+        if isinstance(raw, (list, tuple)):
+            return _validate_data_names_list(raw, "data_name")
+        if not isinstance(raw, str) or not raw.strip():
+            raise WorkflowConfigError("data_name 必须是非空字符串或字符串数组")
+        return [raw.strip()]
+    return [DEFAULT_DATA_NAME]
+
+
 def _validate_positive_int(value: Any, where: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise WorkflowConfigError(
@@ -273,6 +313,8 @@ def load_workflow(config_path: Any) -> WorkflowConfig:
 
     defaults = data.get("defaults", {})
     _check_mapping(defaults, "[defaults]", DEFAULTABLE_KEYS)
+    if "data_name" in defaults or "data_names" in defaults:
+        _task_data_names(defaults)
 
     postproc = data.get("jorek2_postproc", {})
     _check_mapping(postproc, "[jorek2_postproc]", GLOBAL_POSTPROC_KEYS)
@@ -317,6 +359,12 @@ def load_workflow(config_path: Any) -> WorkflowConfig:
             raise WorkflowConfigError(
                 "任务 '{}' 的 enabled 必须是布尔值 (true/false)".format(name)
             )
+
+        if "data_name" in raw_task or "data_names" in raw_task:
+            try:
+                _task_data_names(raw_task)
+            except WorkflowConfigError as exc:
+                raise WorkflowConfigError("任务 '{}': {}".format(name, exc)) from exc
 
         if "postproc" in raw_task:
             _check_mapping(
@@ -369,6 +417,10 @@ def load_workflow(config_path: Any) -> WorkflowConfig:
 
 def _merged_task(wf: WorkflowConfig, task: Dict[str, Any]) -> Dict[str, Any]:
     merged = dict(wf.defaults)
+    # 任务显式指定 data_name/data_names 时，覆盖 defaults 中另一种写法
+    if "data_name" in task or "data_names" in task:
+        merged.pop("data_name", None)
+        merged.pop("data_names", None)
     merged.update(task)
     return merged
 
@@ -458,13 +510,18 @@ def _flatten_command_lines(value: Any, field_name: str) -> List[str]:
 def _boundary_expressions(
     task: Dict[str, Any],
     settings: Dict[str, Any],
-    data_name: str,
+    data_names: Any,
 ) -> List[str]:
+    if isinstance(data_names, str):
+        names = [data_names]
+    else:
+        names = [str(name).strip() for name in data_names if str(name).strip()]
+
     use_arc_length = bool(task.get("use_arc_length", True))
     raw = settings.get("expressions")
     if raw is None:
         expressions = default_boundary_expressions(
-            data_name, use_arc_length=use_arc_length
+            names[0] if names else "", use_arc_length=use_arc_length
         )
     elif isinstance(raw, str):
         expressions = [item for item in raw.split() if item]
@@ -474,8 +531,9 @@ def _boundary_expressions(
         raise WorkflowConfigError("expressions 必须是字符串或字符串数组")
     if not use_arc_length and "theta" not in expressions:
         expressions.append("theta")
-    if data_name and data_name not in expressions:
-        expressions.append(data_name)
+    for name in names:
+        if name and name not in expressions:
+            expressions.append(name)
     return expressions
 
 
@@ -484,8 +542,8 @@ def _build_boundary_postproc_script(
     settings: Dict[str, Any],
     timesteps: Sequence[str],
 ) -> str:
-    data_name = str(task.get("data_name", DEFAULT_DATA_NAME))
-    expressions = _boundary_expressions(task, settings, data_name)
+    data_names = _task_data_names(task)
+    expressions = _boundary_expressions(task, settings, data_names)
     return build_boundary_quantities_script(
         expressions=expressions,
         timesteps=timesteps,
@@ -616,11 +674,21 @@ def build_processing_config(
     task: Dict[str, Any],
     boundary_file: Path,
     output_dir: Path,
+    data_name: Optional[str] = None,
 ) -> ProcessingConfig:
-    """Convert a workflow task dictionary into a ``ProcessingConfig``."""
+    """
+    Convert a workflow task dictionary into a ``ProcessingConfig``.
+
+    For tasks with multiple ``data_names``, pass ``data_name`` to select the
+    quantity for this configuration; otherwise the first name is used.
+    """
     task_type = task["type"]
     timesteps = normalize_timesteps(task["timesteps"])
-    data_name = str(task.get("data_name", DEFAULT_DATA_NAME))
+    data_names = _task_data_names(task)
+    chosen_name = data_name if data_name is not None else data_names[0]
+    if not isinstance(chosen_name, str) or not chosen_name.strip():
+        raise WorkflowConfigError("data_name 必须是非空字符串")
+    chosen_name = chosen_name.strip()
     device = str(task.get("device", wf.project.get("device", "EXL50U")))
     debug = bool(task.get("debug", False))
 
@@ -670,7 +738,7 @@ def build_processing_config(
     return ProcessingConfig(
         file_path=str(boundary_file),
         timesteps=timesteps,
-        data_name=data_name,
+        data_name=chosen_name,
         device=device,
         data_limits=limits,
         norm_factor=norm_factor,
@@ -866,6 +934,33 @@ def _execute_plot_task(conf: ProcessingConfig, task_type: str) -> None:
         raise WorkflowConfigError("未知任务类型: {}".format(task_type))
 
 
+def _plot_target_dir(base_out_dir: Path, data_name: str, multiple: bool) -> Path:
+    return base_out_dir / data_name if multiple else base_out_dir
+
+
+def _execute_plot_variants(
+    wf: WorkflowConfig,
+    task: Dict[str, Any],
+    boundary_file: Path,
+    base_out_dir: Path,
+    data_names: Sequence[str],
+) -> str:
+    multiple = len(data_names) > 1
+    for data_name in data_names:
+        target_dir = _plot_target_dir(base_out_dir, data_name, multiple)
+        if multiple:
+            print("  物理量 '{}' 输出目录: {}".format(data_name, target_dir))
+        conf = build_processing_config(
+            wf, task, boundary_file, target_dir, data_name=data_name
+        )
+        _execute_plot_task(conf, task["type"])
+    if multiple:
+        return "输出目录: {} (物理量: {})".format(
+            base_out_dir, ", ".join(data_names)
+        )
+    return "输出目录: {}".format(base_out_dir)
+
+
 def _run_plot_task(
     wf: WorkflowConfig,
     task: Dict[str, Any],
@@ -875,15 +970,14 @@ def _run_plot_task(
 ) -> str:
     merged = _merged_task(wf, task)
     timesteps = normalize_timesteps(merged["timesteps"])
+    data_names = _task_data_names(merged)
     out_dir = _task_output_dir(wf, merged)
     settings = _build_postproc_settings(wf, merged)
 
     if boundary_file is not None:
-        conf = build_processing_config(wf, merged, boundary_file, out_dir)
         if not boundary_file.is_file():
             raise FileNotFoundError("边界量数据文件不存在: {}".format(boundary_file))
-        _execute_plot_task(conf, task["type"])
-        return "输出目录: {}".format(conf.output_dir)
+        return _execute_plot_variants(wf, merged, boundary_file, out_dir, data_names)
 
     use_postproc = bool(merged.get("use_jorek2_postproc", False))
 
@@ -916,11 +1010,22 @@ def _run_plot_task(
             raise WorkflowConfigError("任务 '{}' 缺少 boundary_file".format(task["name"]))
         generated_boundary_file = resolve_path(raw_bf, wf.base_dir)
 
-    conf = build_processing_config(wf, merged, generated_boundary_file, out_dir)
-
     if dry_run:
-        print("[dry-run] 绘图任务参数:")
-        print(_format_conf_summary(conf))
+        multiple = len(data_names) > 1
+        for data_name in data_names:
+            target_dir = _plot_target_dir(out_dir, data_name, multiple)
+            conf = build_processing_config(
+                wf,
+                merged,
+                generated_boundary_file,
+                target_dir,
+                data_name=data_name,
+            )
+            if multiple:
+                print("[dry-run] 绘图任务参数 (物理量: {}):".format(data_name))
+            else:
+                print("[dry-run] 绘图任务参数:")
+            print(_format_conf_summary(conf))
         return "dry-run"
 
     if generated_boundary_file is None or not generated_boundary_file.is_file():
@@ -928,8 +1033,9 @@ def _run_plot_task(
             "边界量数据文件不存在: {}".format(generated_boundary_file)
         )
 
-    _execute_plot_task(conf, task["type"])
-    return "输出目录: {}".format(conf.output_dir)
+    return _execute_plot_variants(
+        wf, merged, generated_boundary_file, out_dir, data_names
+    )
 
 
 def _run_task(

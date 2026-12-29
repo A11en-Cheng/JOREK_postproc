@@ -55,6 +55,9 @@ python -m jorek_postproc run workflow.toml --emit-only  # 只生成 postproc 命
 - 2D 展开图（`plot_set` / `energy_impact`）默认使用弧长 `use_arc_length = true` 作为 Y 轴，
   弧长由 R/Z 计算，不需要 `theta` 列；需要极向角时可在任务中设 `use_arc_length = false`
   （CLI 使用 `--no_arc_length`）。
+- 单个任务可用 `data_names = ["heatF_total", "heatF_tot_cd", "heatF_tot_cv"]`（与 `data_name` 互斥，
+  也兼容 `data_name` 写成数组）一次生成包含全部物理量列的 postproc 数据并分别绘图；
+  多物理量时各物理量图输出到 `<任务输出目录>/<data_name>/` 子目录。
 - 绘图任务设置 `use_jorek2_postproc = true` 时，会先在 `[jorek2_postproc].run_dir`
   中调用 `jorek2_postproc` 生成边界量数据，再自动定位产物并绘图；此时
   `boundary_file` 可省略（`[jorek2_postproc]` 的 `expressions`、`boundary_args`、

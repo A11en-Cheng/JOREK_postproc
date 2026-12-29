@@ -57,6 +57,9 @@ type = "plot_set"
 enabled = true                  # 设为 false 时跳过该任务
 timesteps = [4200, 4650]
 data_name = "heatF_tot_cd"
+# data_names = ["heatF_total", "heatF_tot_cd", "heatF_tot_cv"]  # 单任务多物理量（与 data_name 互斥）
+#   会自动生成包含全部物理量列的一份 postproc 数据，再分别绘图；
+#   多物理量时各物理量图输出到 <任务输出目录>/<data_name>/ 子目录。
 # use_arc_length = true        # 默认 true：2D 展开图 Y 轴用弧长（由 R/Z 计算，不需要 theta 列）
 #                              # 设为 false 则使用极向角 theta 作为 Y 轴
 use_jorek2_postproc = true

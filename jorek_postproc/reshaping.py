@@ -514,7 +514,7 @@ def reshape_to_grid(
             # angle_down_0 = np.arctan2(-c_zdn, np.min(r_slice_dn) - c_rdn)
             
             # --- 使用最近邻排序替代角度排序 ---
-            # 策略升级：根据用户指定的Z=0切面逻辑寻找锚点
+            # 根据用户指定的Z=0切面逻辑寻找锚点
             
             # 计算当前切面的平均半径，用于粗略区分 内侧(Inboard) 和 外侧(Outboard)
             c_r_all = np.mean(R_raw[mask])

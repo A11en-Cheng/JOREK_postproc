@@ -7,9 +7,12 @@ Provides functions for scatter and surface plotting in 3D space.
 import os
 import numpy as np
 import matplotlib.pyplot as plt
+import matplotlib.tri as tri
+from matplotlib.ticker import FixedLocator, FuncFormatter
 from matplotlib.colors import LogNorm
 from matplotlib import cm
 from mpl_toolkits.mplot3d import Axes3D
+from mpl_toolkits.axes_grid1 import make_axes_locatable
 from typing import Optional, Tuple, List, Dict
 
 from .data_models import BoundaryQuantitiesData, PlottingConfig
@@ -272,6 +275,7 @@ def plot_heat_flux_analysis(
     config: Optional[PlottingConfig] = None,
     save_path: Optional[str] = None,
     regions: Optional[List[Dict]] = None,
+    jorek_h5_field=None,
     debug: bool = False
 ) -> None:
     """
@@ -313,9 +317,45 @@ def plot_heat_flux_analysis(
     elif config.show_right_plot:
         fig, ax2 = plt.subplots(1, 1, figsize=(10, 8), dpi=200)
         ax1 = None
+        if config.plot_max_slice:
+            fig, ax2 = plt.subplots(1, 1, figsize=(10, 10), dpi=200)
+            ax1 = None
+
     else:
         if debug: print("[Plotting] No plots selected, skipping.")
         return
+
+    # --- 寻找极值点 ---
+    max_info = None
+    if config.find_max:
+        raw_val = data.data
+        max_idx = np.nanargmax(raw_val)
+        max_i_phi, max_i_theta = np.unravel_index(max_idx, raw_val.shape)
+        max_val = raw_val[max_i_phi, max_i_theta]
+        
+        # 使用第一个phi剖面的R, Z (由于数据是对称均匀网格，各phi面R,Z相同)
+        max_R = data.R[0, max_i_theta] if data.R is not None else None
+        max_Z = data.Z[0, max_i_theta] if data.Z is not None else None
+        max_phi = data.phi[max_i_phi, 0] if data.phi is not None else None
+        if max_phi is not None:
+            max_phi = (max_phi + np.pi) % (2.0 * np.pi) - np.pi
+        
+        # 计算Y轴的极值点坐标（可能使用了arc_length或theta）
+        if config.use_arc_length and data.arc_length is not None:
+            max_y = data.arc_length[0, max_i_theta]
+        else:
+            max_y = data.theta[0, max_i_theta]
+            
+        max_info = {
+            'val': max_val,
+            'R': max_R,
+            'Z': max_Z,
+            'phi': max_phi,
+            'y': max_y,
+            'i_theta': max_i_theta
+        }
+        if debug:
+            print(f"[Plotting] Found Max Value: {max_val:.2e} at R={max_R}, Z={max_Z}, phi={max_phi}, y={max_y}")
 
     # --- 左图：R-Z 边界轮廓 (取 phi=0 的截面) ---
     if ax1 is not None:
@@ -328,10 +368,37 @@ def plot_heat_flux_analysis(
                 if debug: print("Data is not grid, skipping R-Z plot")
                 if ax2 is None: return # nothing to plot
                 
-            ax1.plot(R_pol, Z_pol, 'gray', linewidth=1.5, alpha=0.9, label='Boundary') # Changed to gray
+            if jorek_h5_field is not None:
+                triangulation = tri.Triangulation(
+                    jorek_h5_field.pos[:, 0],
+                    jorek_h5_field.pos[:, 1],
+                    jorek_h5_field.triangles,
+                )
+                h5_mesh = ax1.tripcolor(
+                    triangulation,
+                    jorek_h5_field.values,
+                    cmap=config.cmap,
+                    shading='gouraud',
+                )
+                fig.colorbar(
+                    h5_mesh,
+                    ax=ax1,
+                    pad=0.04,
+                    label=jorek_h5_field.field,
+                )
+                for edge in jorek_h5_field.boundary_edges:
+                    ax1.plot(
+                        jorek_h5_field.pos[edge, 0],
+                        jorek_h5_field.pos[edge, 1],
+                        color='black',
+                        linewidth=1.2,
+                        alpha=0.9,
+                    )
+            else:
+                ax1.plot(R_pol, Z_pol, 'gray', linewidth=1.5, alpha=0.9, label='Boundary')
             ax1.set_aspect('equal')
-            ax1.set_xlabel(r'$R$ [m]',fontsize=16)
-            ax1.set_ylabel(r'$Z$ [m]',fontsize=16)
+            ax1.set_xlabel(r'$R$ (m)',fontsize=16)
+            ax1.set_ylabel(r'$Z$ (m)',fontsize=16)
             # ax1.set_title(f'Poloidal Cross-section')
             ax1.grid(True, alpha=0.3)
 
@@ -357,6 +424,17 @@ def plot_heat_flux_analysis(
                                     fontweight='bold', fontsize=12, ha='center', va='center', # Smaller font
                                     bbox=dict(facecolor='white', alpha=0.7, edgecolor='none', pad=1))
 
+            if max_info and max_info['R'] is not None and max_info['Z'] is not None:
+                # 标注极值点
+                ax1.scatter(max_info['R'], max_info['Z'], color='red', marker='*', s=150, zorder=5, edgecolor='black', linewidth=1)
+                ax1.annotate(f"Max: {max_info['val']:.2e}",
+                             xy=(max_info['R'], max_info['Z']),
+                             xytext=(10, 10),
+                             textcoords='offset points',
+                             color='red', fontweight='bold', fontsize=12,
+                             bbox=dict(facecolor='white', alpha=0.7, edgecolor='none', pad=1),
+                             arrowprops=dict(facecolor='red', edgecolor='red', arrowstyle='->', connectionstyle='arc3,rad=0.3'))
+
         except Exception as e:
             if debug: 
                 print(f"Error plotting R-Z contour: {e}")
@@ -366,20 +444,22 @@ def plot_heat_flux_analysis(
     # --- 右图：Phi-Theta 热流分布 ---
     if ax2 is not None:
         # 转置坐标系：Phi -> X, Theta -> Y
-        phi_axis = data.phi[:, 0]
+        phi_axis = (data.phi[:, 0] + np.pi) % (2.0 * np.pi) - np.pi
+        phi_order = np.argsort(phi_axis)
+        phi_axis = phi_axis[phi_order]
         
         # Determine Y-axis (Theta or Arc Length)
         use_len = config.use_arc_length and data.arc_length is not None
         if use_len:
             if debug: print("[Plotting] Using Arc Length for Y-axis")
             y_axis_raw = data.arc_length[0, :]
-            y_label = r'Length [m]'
+            y_label = r'Length (m)'
         else:
             if debug: print("[Plotting] Using Theta for Y-axis")
             y_axis_raw = data.theta[0, :] 
             y_label = r'$\theta$ (Poloidal Angle)'
     
-        val = data.data 
+        val = data.data[phi_order, :]
         # val shape: (N_phi, N_theta)
         
         # Sort y-axis to ensure monotonicity for pcolormesh
@@ -398,7 +478,22 @@ def plot_heat_flux_analysis(
         # pcolormesh(X, Y, C)
         # X: Phi (N_phi), Y: Theta (N_theta), C: (N_theta, N_phi) -> Transpose val
         mesh = ax2.pcolormesh(phi_axis, y_axis_sorted, val.T, 
-                              cmap='viridis', norm=norm, shading='gouraud') 
+                              cmap=config.cmap, norm=norm, shading='gouraud') 
+
+        if jorek_h5_field is not None:
+            h5_phi = (jorek_h5_field.phi + np.pi) % (2.0 * np.pi) - np.pi
+            ax2.axvline(h5_phi, color='white', linestyle='--', linewidth=1.5)
+            ax2.text(
+                h5_phi,
+                0.98,
+                f"i_plane={jorek_h5_field.plane}, phi={h5_phi / np.pi:.3g}pi",
+                transform=ax2.get_xaxis_transform(),
+                ha='center',
+                va='top',
+                color='white',
+                fontsize=10,
+                bbox=dict(facecolor='black', alpha=0.45, edgecolor='none', pad=2),
+            )
         
         # 标记区域框
         if regions:
@@ -421,7 +516,47 @@ def plot_heat_flux_analysis(
                         ax2.text(line_x + (phi_axis.max()-phi_axis.min())*0.01, (y_min + y_max)/2, f"{reg['label']}", 
                                  color=reg['color'], va='center', ha='left', fontweight='bold', fontsize=16)
 
+        if max_info and max_info['phi'] is not None and max_info['y'] is not None:
+            # 标注极值点
+            ax2.scatter(max_info['phi'], max_info['y'], color='red', marker='+', s=50, zorder=5, edgecolor='none', linewidth=1)
+            ax2.annotate(f"Max\n{max_info['val']:.2e}",
+                         xy=(max_info['phi'], max_info['y']),
+                         xytext=(-15, 15),
+                         textcoords='offset points',
+                         color='white', fontweight='bold', fontsize=12,
+                         bbox=dict(facecolor='black', alpha=0.3, edgecolor='none', pad=2),
+                         arrowprops=dict(facecolor='white', edgecolor='white', arrowstyle='->', connectionstyle='arc3,rad=0.3'))
+
+            ax2.ticklabel_format(axis='y', style='sci', scilimits=(0, 0), useMathText=True)
+
         cbar = fig.colorbar(mesh, ax=ax2)
+
+        # 额外绘制过极值点的phi方向切片图
+        if getattr(config, 'plot_max_slice', False) and getattr(config, 'find_max', False) and max_info is not None:
+            try:
+                # 比例10:2 即 size="20%"
+                divider = make_axes_locatable(ax2)
+                ax_slice = divider.append_axes("top", size="10%", pad=0.1)
+                
+                slice_data = data.data[phi_order, max_info['i_theta']]
+                
+                # 保证绘制的切片最小值大于零
+                slice_data = np.clip(slice_data, a_min=1.e-5, a_max=None)
+                
+                ax_slice.plot(phi_axis, slice_data, color='blue', linewidth=2)
+                ax_slice.scatter([max_info['phi']], [max_info['val']], color='red', marker='*', s=100, zorder=5)
+                
+                ax_slice.set_xlim(phi_axis.min(), phi_axis.max())
+                ax_slice.set_ylim(bottom=0)
+                ax_slice.set_ylabel('', fontsize=12)
+                ax_slice.ticklabel_format(axis='y', style='sci', scilimits=(0, 0), useMathText=True)
+                ax_slice.tick_params(labelbottom=False) # 隐藏切片图的X轴以保持整洁
+                ax_slice.grid(True, alpha=0.3)
+                
+            except Exception as e:
+                if debug:
+                    print(f"[Plotting] Failed to plot max slice: {e}")
+
         
         if use_len:
             # 保持画面为正方形 (Square Frame)
@@ -440,7 +575,19 @@ def plot_heat_flux_analysis(
         ax2.set_title(title_str, fontsize=18)
         
         # 调整显示范围
-        ax2.set_xlim(phi_axis.min(), phi_axis.max())
+        ax2.set_xlim(-np.pi, np.pi)
+        ax2.xaxis.set_major_locator(
+            FixedLocator([-np.pi, -np.pi / 2, 0.0, np.pi / 2, np.pi])
+        )
+        ax2.xaxis.set_major_formatter(FuncFormatter(
+            lambda value, _position: {
+                -np.pi: r'$-\pi$',
+                -np.pi / 2: r'$-\pi/2$',
+                0.0: r'$0$',
+                np.pi / 2: r'$\pi/2$',
+                np.pi: r'$\pi$',
+            }.get(round(value, 10), '')
+        ))
         # ax2.set_ylim(theta_axis.min(), theta_axis.max())
 
     plt.tight_layout()
@@ -459,6 +606,7 @@ def plot_set(
     config: Optional[PlottingConfig] = None,
     save_path: Optional[str] = None,
     regions: Optional[List[Dict]] = None,
+    jorek_h5_field=None,
     debug: bool = False
 ) -> None:
     """
@@ -480,4 +628,11 @@ def plot_set(
     """
     if debug:
         print("[Plotting] Executing plot_set...")
-    plot_heat_flux_analysis(data, config, save_path, regions, debug)
+    plot_heat_flux_analysis(
+        data,
+        config=config,
+        save_path=save_path,
+        regions=regions,
+        jorek_h5_field=jorek_h5_field,
+        debug=debug,
+    )

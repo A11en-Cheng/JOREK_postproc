@@ -25,7 +25,15 @@ pip install -e .
 - **CLI命令范例**:
   ```bash
   python -m jorek_postproc.cli -f boundary_data.dat -t 4200 -n heatF_tot_cd --log_norm
+  python -m jorek_postproc.cli -f boundary_data.dat -t 4200 --mode plot_set \
+      --use_jorek_h5 4200 --plane 1 --field psi
   ```
+
+在 `plot_set` 模式下，`--use_jorek_h5 TIME` 会从命令调用目录读取
+`jorek{TIME:06d}.h5`，并使用 `--plane`（1-based）和 `--field` 在左图叠加 JOREK 场。
+例如 `--use_jorek_h5 15800 --plane 9 --field rho` 会读取当前目录的
+`jorek015800.h5`。`--iplane` 是 `--plane` 的兼容别名；HDF5 支持可通过
+`pip install -e '.[hdf5]'` 安装。
 
 ## 目录结构
 

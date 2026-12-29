@@ -61,6 +61,7 @@ class ProcessingConfig:
     plot_overall: bool = False
     log_norm: bool = False
     find_max: bool = True
+    plot_max_slice: bool = False
     output_dir: Optional[str] = None
     xpoints: List[float] = field(default_factory=list)
     debug: bool = False
@@ -71,6 +72,9 @@ class ProcessingConfig:
     show_left_plot: bool = True
     show_right_plot: bool = True
     use_arc_length: bool = False
+    use_jorek_h5: Optional[str] = None
+    iplane: int = 1
+    field: str = 'psi'
 
     def __post_init__(self):
         """
@@ -139,7 +143,7 @@ def create_parser() -> argparse.ArgumentParser:
     group_file.add_argument(
         "-d", "--device",
         default='EXL50U',
-        choices=['EXL50U', 'ITER'],
+        choices=['EXL50U', 'EHL2', 'EHL-2', 'ITER'],
         help="设备名称"
     )
     group_file.add_argument(
@@ -207,6 +211,25 @@ def create_parser() -> argparse.ArgumentParser:
         help="[2D] 仅绘制右侧展开图"
     )
     group_dim.add_argument(
+        "--use_jorek_h5",
+        type=str,
+        default=None,
+        help="使用指定时间标签对应的 jorekxxxxxx.h5 绘制左图场和网格边界"
+    )
+    group_dim.add_argument(
+        "--plane",
+        "--iplane",
+        type=int,
+        default=1,
+        dest='iplane',
+        help="JOREK 环向面索引（1-based，默认: 1）"
+    )
+    group_dim.add_argument(
+        "--field",
+        default='psi',
+        help="JOREK HDF5 场名: psi, phi, j, omega, rho, T, v_par, T_e, rho_n"
+    )
+    group_dim.add_argument(
         "--overall",
         action='store_true',
         default=False,
@@ -240,6 +263,12 @@ def create_parser() -> argparse.ArgumentParser:
         action='store_true',
         default=False,
         help="标记最大值点"
+    )
+    group_proc.add_argument(
+        "--plot_max_slice",
+        action='store_true',
+        default=False,
+        help="在find_max开启时，额外绘制过极值点的phi方向切片图（比例约为10:2）"
     )
     group_proc.add_argument(
         "--xpoints",
@@ -318,6 +347,7 @@ def parse_args(args=None) -> ProcessingConfig:
         plot_overall=parsed.overall,
         log_norm=parsed.log_norm,
         find_max=parsed.find_max,
+        plot_max_slice=parsed.plot_max_slice,
         output_dir=parsed.output_dir,
         xpoints=xpoints,
         debug=parsed.debug,
@@ -326,7 +356,10 @@ def parse_args(args=None) -> ProcessingConfig:
         mode=mode,
         show_left_plot=show_left,
         show_right_plot=show_right,
-        use_arc_length=parsed.use_arc_length
+        use_arc_length=parsed.use_arc_length,
+        use_jorek_h5=parsed.use_jorek_h5,
+        iplane=parsed.iplane,
+        field=parsed.field
     )
 
 

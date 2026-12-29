@@ -92,7 +92,7 @@ def plot_with_dual_axis(file_pattern, file_extension='dat'):
             print(f"读取文件 {file_name} 时出错: {e}")
 
     # 6. 设置通用属性
-    ax1.set_xlabel(fr"${Psi_{norm}}$", fontsize=12)
+    ax1.set_xlabel(fr"$\Psi_{{norm}}$", fontsize=12)
     ax1.set_ylabel("Data (Left Axis)", fontsize=12)
     ax1.set_title("Initial Conditions", fontsize=16, pad=20)
 
@@ -133,4 +133,4 @@ if __name__ == "__main__":
     #create_dual_axis_dummy_data()
     
     # 运行绘图
-    plot_with_dual_axis("/home/ac_desktop/EHL-2/wallgrid_const/init_cond/*")
+    plot_with_dual_axis("/home/ac_desktop/XL50-U/XL50-U_1.5.2/init_cond/*")

@@ -20,6 +20,7 @@ from . import (
 # Note: plot_set is imported dynamically or we add it to __init__ later.
 # For now, let's import directly from plotting to be safe
 from .plotting import plot_set
+from .jorek_h5 import load_jorek_h5_field
 
 def run_boundary_analysis(conf: cfg.ProcessingConfig):
     """
@@ -56,6 +57,19 @@ def run_boundary_analysis(conf: cfg.ProcessingConfig):
             continue
         
         block_data = blocks[ts_str]
+
+        jorek_h5_field = None
+        if conf.use_jorek_h5 is not None:
+            h5_time = str(conf.use_jorek_h5).zfill(6)
+            h5_path = os.path.join(
+                os.getcwd(),
+                f"jorek{h5_time}.h5",
+            )
+            if not os.path.exists(h5_path):
+                raise FileNotFoundError(
+                    f"JOREK HDF5 file for time label {conf.use_jorek_h5} not found: {h5_path}"
+                )
+            jorek_h5_field = load_jorek_h5_field(h5_path, conf.iplane, conf.field)
         
         # Filter zero rows
         non_zero_mask = ~np.all(np.isclose(block_data, 0.0), axis=1)
@@ -119,6 +133,7 @@ def run_boundary_analysis(conf: cfg.ProcessingConfig):
             dpi=300,
             data_limits=conf.data_limits,
             find_max=conf.find_max,
+            plot_max_slice=conf.plot_max_slice,
             show_left_plot=conf.show_left_plot,
             show_right_plot=conf.show_right_plot,
             use_arc_length=conf.use_arc_length
@@ -168,6 +183,7 @@ def run_boundary_analysis(conf: cfg.ProcessingConfig):
                 config=plotting_config,
                 save_path=save_path,
                 regions=regions,
+                jorek_h5_field=jorek_h5_field,
                 debug=conf.debug
             )
             print(f"  ✓ Saved analysis plot to {save_path}")

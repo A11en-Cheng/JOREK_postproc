@@ -48,6 +48,9 @@ setup(
         "matplotlib>=3.1.0",
         "scipy>=1.5.0",
     ],
+    extras_require={
+        "hdf5": ["h5py>=2.10.0"],
+    },
     entry_points={
         "console_scripts": [
             "jorek-postproc=jorek_postproc.cli:main",

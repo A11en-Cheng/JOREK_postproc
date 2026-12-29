@@ -3,7 +3,7 @@ Test geometry module
 """
 import pytest
 import numpy as np
-from jorek_postproc.geometry import EXL50UDevice, ITERDevice, get_device_instance
+from jorek_postproc.geometry import EHL2Device, EXL50UDevice, ITERDevice, get_device_instance
 
 def test_exl50u_device():
     device = EXL50UDevice()
@@ -33,12 +33,31 @@ def test_iter_device():
     masks, angles = device.get_masks_and_angles(R, Z)
     assert 'mask_UO' in masks
 
+
+def test_ehl2_device():
+    device = EHL2Device()
+    assert device.name == "EHL2"
+    np.testing.assert_allclose(device.xpoints, [[0.83738, -1.39112], [0.85314, 1.40648]])
+
+    R = np.array([0.505, 0.903, 0.505, 0.903])
+    Z = np.array([-0.859, -1.704, 0.859, 1.704])
+    masks, angles = device.get_masks_and_angles(R, Z)
+
+    assert masks['mask_LI'][0]
+    assert masks['mask_LO'][1]
+    assert masks['mask_UI'][2]
+    assert masks['mask_UO'][3]
+    assert angles['mask_UO'] == (50, 25)
+
 def test_get_device_instance():
     dev = get_device_instance("EXL50U")
     assert isinstance(dev, EXL50UDevice)
     
     dev2 = get_device_instance("ITER")
     assert isinstance(dev2, ITERDevice)
+
+    dev_ehl2 = get_device_instance("EHL-2")
+    assert isinstance(dev_ehl2, EHL2Device)
     
     # helper handles case insensitivity
     dev3 = get_device_instance("exl50u")

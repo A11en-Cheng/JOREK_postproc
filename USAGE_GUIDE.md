@@ -74,6 +74,29 @@ plot_surface_3d(grid_data, fig, ax, config=config, mask=mask, view_angle=angle)
 
 ## 基本概念
 
+### plot_set 中叠加 JOREK HDF5 场
+
+`plot_set` 可以使用当前命令调用目录中的 JOREK restart 文件，在左侧 R-Z 图
+显示指定环向面的 HDF5 场，并在右侧展开图用竖向虚线标注该环向角：
+
+```bash
+jorek_postproc \
+    -f postproc/boundary_quantities_s015800_001.dat \
+    -t 15800 \
+    --mode plot_set \
+    --use_jorek_h5 15800 \
+    --plane 9 \
+    --field rho
+```
+
+该命令从当前目录读取 `jorek015800.h5`。支持的场名为 `psi`、`phi`、`j`、
+`omega`、`rho`、`T`、`v_par`、`T_e` 和 `rho_n`；`--iplane` 可作为
+`--plane` 的兼容别名。HDF5 依赖不是基础依赖，使用该功能前执行：
+
+```bash
+pip install -e '.[hdf5]'
+```
+
 ### 处理流程
 
 ```

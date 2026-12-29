@@ -82,7 +82,7 @@ def plot_mesh_system(grid_file=None, boundary_files=[], title=None,output_name=N
 
     # 3. 绘制边界 (Boundaries)
     # 使用高对比度颜色强调边界
-    boundary_colors = [ '#e67e22', '#8e44ad', '#e74c3c'] # 橙、紫、红
+    boundary_colors = [ '#e74c3c', '#e67e22','#8e44ad'] # 橙、紫、红
     boundaries = ['Real PFCs','JOREK simulation boundary']
     for i, b_file in enumerate(boundary_files):
         b_data = load_boundary(b_file)
@@ -101,18 +101,21 @@ def plot_mesh_system(grid_file=None, boundary_files=[], title=None,output_name=N
 
     
     # 5. 装饰
-    if title is None:
-        title = "Mesh Grid System"
-    ax.set_title(title, fontsize=16, fontweight='bold', pad=20)
-    ax.set_xlabel("R/m", fontsize=14)
-    ax.set_ylabel("Z/m", fontsize=14)
+    # if title is None:
+    #     title = "Mesh Grid System"
+    if title:
+        ax.set_title(title, fontsize=19, fontweight='bold', pad=20)
+    ax.set_xlabel("R (m)", fontsize=17)
+    ax.set_ylabel("Z (m)", fontsize=17)
+    ax.tick_params(axis='both', labelsize=14)
+    
     
     ax.grid(False) # 通常网格图本身就是网格，不需要背景网格，或者设为很淡
     sns.despine()
 
     # 如果有边界图例，显示出来
     if boundary_files and not grid_file:
-        ax.legend(frameon=True, fancybox=True, loc='best')
+        ax.legend(frameon=True, fancybox=True, loc='best',fontsize=14)
 
     plt.tight_layout()
     plt.show()
@@ -192,19 +195,19 @@ if __name__ == "__main__":
     
     # 2. 绘图
     # 将你的文件名填入这里
-    plot_mesh_system(
-        grid_file="/home/ac_desktop/EHL-2/wallgrid_const/grid_xpoint.dat", 
-        # boundary_files=["/home/ac_desktop/EHL-2/wallgrid_const/wall_profile"],
-        title="X-point Grid"
-    )
+    # plot_mesh_system(
+    #     grid_file="/home/ac_desktop/EHL-2/wallgrid_const/grid_xpoint.dat", 
+    #     # boundary_files=["/home/ac_desktop/EHL-2/wallgrid_const/wall_profile"],
+    #     title="X-point Grid"
+    # )
     # plot_mesh_system(
     #     grid_file="/home/ac_desktop/EHL-2/wallgrid_const/grid_initial.dat", 
     #     boundary_files=["/home/ac_desktop/EHL-2/wallgrid_const/wall_profile"],
     #     title="Initial Grid"
     # )
-    # plot_mesh_system(
-    #     grid_file=None, 
-    #     boundary_files=["/home/ac_desktop/EHL-2/processedwallcontour", "/home/ac_desktop/EHL-2/wallgrid_const/wall_profile"],
-    #     title="X-point Wall Grid"
-    # )
+    plot_mesh_system(
+        grid_file='/home/ac_desktop/XL50-U/XL50-U_1.4.5/grid_xpoint.dat', 
+        #boundary_files=["/home/ac_desktop/XL50-U_nl/wallcontour_updated.dat", "/home/ac_desktop/XL50-U_nl/wallcontour_adjusted.dat"],
+        #title="X-point Wall Grid"
+    )
     

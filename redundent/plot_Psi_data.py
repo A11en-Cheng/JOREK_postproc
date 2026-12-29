@@ -5,10 +5,20 @@ import seaborn as sns
 import numpy as np
 import os
 import sys
+import re
 
 # ==========================================
 # 1. 核心解析逻辑
 # ==========================================
+def format_mathtext_label(raw_label):
+    """Convert a raw header string into a Matplotlib mathtext-safe label."""
+    label = str(raw_label).strip()
+    label = re.sub(r'\\text\{([^}]*)\}', r'\\mathrm{\1}', label)
+    if label.startswith('$') and label.endswith('$'):
+        return label
+    return f"${label}$" if '\\' in label else label
+
+
 def parse_file(file_path, custom_header=None):
     """
     解析物理模拟数据文件。
@@ -69,6 +79,8 @@ def plot_data(files, args):
     sns.set_style("ticks")
     
     fig, ax = plt.subplots(figsize=(8, 6), dpi=120)
+    title = args.title
+    x_col = None
     
     # 动态调色板
     # 估算总线条数：文件数 * (列数 - 1)
@@ -85,7 +97,6 @@ def plot_data(files, args):
         if df is None: continue
 
         file_name = os.path.basename(file_path)
-        title= args.title
         axis = ax
         if args.right_axis and file_path == files[-1]:
             axis = ax2
@@ -104,17 +115,29 @@ def plot_data(files, args):
                 Y = Y.abs()
                 is_abs_applied = True
             
+            # 归一化处理（统一到 10^0 - 10^1 数量级之间，且不应用于右轴）
+            exponent = 0
+            if not (args.right_axis and file_path == files[-1]):
+                max_val = Y.abs().max()
+                if max_val > 0:
+                    exponent = int(np.floor(np.log10(max_val)))
+                    if exponent != 0:
+                        Y = Y / (10**exponent)
+
             # 构建 Label
             label_str = fr"{y_col}"
             if is_abs_applied:
-                label_str = fr"$|{y_col}|$"
+                label_str = format_mathtext_label(y_col)
+            
+            # if exponent != 0:
+            #     label_str += fr" ($\times 10^{{{exponent}}}$)"
             
             # 线型区分
             linetype = '-'
             
             if args.right_axis and file_path == files[-1]:
                 linetype = '--'
-                label_str += " (Right Axis)"
+                label_str += ""
             
             
             line = axis.plot(X, Y, 
@@ -129,13 +152,17 @@ def plot_data(files, args):
             
             
             if args.right_axis and file_path == files[-1]:
-                axis.set_ylabel(fr"$|{y_col}|$ (Right Axis)", fontsize=14)
+                axis.set_ylabel(f"|{format_mathtext_label(y_col)}| (Right Axis)", fontsize=14)
                 max_val = Y.max()
                 ax2.set_ylim(0, max_val)
             color_idx += 1
 
+    if x_col is None:
+        print("Warning: 未能读取到任何有效数据文件，未生成图像。")
+        return
+
     # 坐标轴与标题
-    ax.set_xlabel(fr"${x_col}$ (Axis 0)", fontsize=14)
+    ax.set_xlabel(f"{format_mathtext_label(x_col)}", fontsize=14)
     y_label_str = "Values"
     if args.abs: y_label_str = "Absolute Value"
     if args.logy: y_label_str += " (Log Scale)"
@@ -168,7 +195,7 @@ def plot_data(files, args):
         ax2.axis('off')
     
     # 图例处理
-    ax.legend(lines, labels, frameon=True, framealpha=0.9, loc='upper right', fontsize=14)
+    ax.legend(lines, labels, frameon=True, framealpha=0.9, loc='center left', fontsize=14)
     
     plt.tight_layout()
     if args.save_dir:
@@ -191,7 +218,7 @@ def main():
     
     parser.add_argument('--right_axis', action='store_true', help='将最后一个文件绘制在右侧 Y 轴上')
     
-    parser.add_argument('--title', type=str, help='图表标题', default='Profile Evolution')
+    parser.add_argument('--title', type=str, help='图表标题', default='Initial Condition')
     
     # 可选参数：取绝对值
     parser.add_argument('--abs', action='store_true', help='对所有 Y 轴数据取绝对值 (|y|)')

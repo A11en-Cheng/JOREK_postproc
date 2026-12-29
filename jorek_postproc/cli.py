@@ -127,6 +127,7 @@ def process_single_timestep(conf: cfg.ProcessingConfig):
             dpi=300,
             data_limits=conf.data_limits,
             find_max=conf.find_max,
+            plot_max_slice=conf.plot_max_slice,
             show_left_plot=conf.show_left_plot,
             show_right_plot=conf.show_right_plot,
             use_arc_length=conf.use_arc_length

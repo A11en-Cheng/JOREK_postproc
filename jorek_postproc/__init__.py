@@ -69,6 +69,12 @@ __all__ = [
     # 绘图模块
     'plot_scatter_3d',
     'plot_surface_3d',
+    'JorekH5Field',
+    'load_jorek_h5_field',
+    
+    # 边界分析和能量冲击
+    'boundary_analysis',
+    'energy_impact',
     
     # 配置和解析
     'ProcessingConfig',
@@ -98,6 +104,9 @@ from .geometry import (
     BaseDevice
 )
 from .plotting import plot_scatter_3d, plot_surface_3d
+from .jorek_h5 import JorekH5Field, load_jorek_h5_field
+from . import boundary_analysis
+from . import energy_impact
 from .config import ProcessingConfig, parse_args, create_debug_config
 from .logging import setup_logging, get_logger
 from .diagnostics import run_diagnostics, check_environment

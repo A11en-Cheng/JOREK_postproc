@@ -65,6 +65,19 @@ class TestArgParser:
     def test_parse_arc_length_flag(self, parser):
         args = parser.parse_args(['-f', 'file.dat', '-t', '100', '--use_arc_length'])
         assert args.use_arc_length is True
+
+    def test_parse_jorek_h5_flags(self, parser):
+        args = parser.parse_args([
+            '-f', 'file.dat', '-t', '100', '--use_jorek_h5',
+            '15800', '--plane', '4', '--field', 'T_e'
+        ])
+        assert args.use_jorek_h5 == '15800'
+        assert args.iplane == 4
+        assert args.field == 'T_e'
+
+    def test_jorek_h5_is_disabled_by_default(self, parser):
+        args = parser.parse_args(['-f', 'file.dat', '-t', '100'])
+        assert args.use_jorek_h5 is None
         
     def test_parse_mode_flag(self, parser):
         args = parser.parse_args(['-f', 'file.dat', '-t', '100', '-m', 'energy_impact'])

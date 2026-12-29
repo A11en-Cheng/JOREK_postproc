@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from jorek_postproc.io import read_boundary_file
 from jorek_postproc.jorek_runner import (
     PostprocError,
     build_boundary_quantities_script,
@@ -15,6 +16,7 @@ from jorek_postproc.jorek_runner import (
     default_boundary_expressions,
     find_boundary_output,
     find_postproc_binary,
+    merge_boundary_quantity_files,
     normalize_steps,
     run_command_script,
 )
@@ -173,6 +175,63 @@ class TestRunCommandScript:
                 run_dir=tmp_path,
                 binary=fake,
                 timeout=0.2,
+            )
+
+    def test_extra_env_passed_to_subprocess(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
+        fake = _make_fake_binary(
+            tmp_path / "env_postproc",
+            'cat > /dev/null\necho "omp=${OMP_NUM_THREADS:-unset}"\n',
+        )
+        result = run_command_script(
+            "exit\n",
+            run_dir=tmp_path,
+            binary=fake,
+            extra_env={"OMP_NUM_THREADS": "3"},
+        )
+        assert "omp=3" in result.stdout
+
+        default_result = run_command_script(
+            "exit\n",
+            run_dir=tmp_path,
+            binary=fake,
+        )
+        assert "omp=unset" in default_result.stdout
+
+
+class TestMergeBoundaryFiles:
+    def test_merge_drops_repeated_headers(self, tmp_path):
+        first = tmp_path / "boundary_quantities_s004200.dat"
+        second = tmp_path / "boundary_quantities_s004201.dat"
+        first.write_text(
+            "# R Z phi theta heatF_tot_cd\n"
+            "# time step #004200,  t_now =   1.000000E+00\n"
+            "1.0 1.0 0.0 0.0 10.0\n",
+            encoding="utf-8",
+        )
+        second.write_text(
+            "# R Z phi theta heatF_tot_cd\n"
+            "# time step #004201,  t_now =   2.000000E+00\n"
+            "2.0 2.0 0.5 0.5 20.0\n",
+            encoding="utf-8",
+        )
+        target = tmp_path / "merged.dat"
+        result = merge_boundary_quantity_files([first, second], target)
+        assert result == str(target)
+        text = target.read_text(encoding="utf-8")
+        assert text.count("# R Z phi theta heatF_tot_cd") == 1
+
+        col_names, blocks, t_mapping = read_boundary_file(str(target))
+        assert col_names == ["R", "Z", "phi", "theta", "heatF_tot_cd"]
+        assert set(blocks) == {"004200", "004201"}
+        assert blocks["004201"].shape == (1, 5)
+        assert t_mapping["004200"] == 1.0
+        assert t_mapping["004201"] == 2.0
+
+    def test_merge_requires_existing_files(self, tmp_path):
+        with pytest.raises(PostprocError):
+            merge_boundary_quantity_files(
+                [tmp_path / "missing.dat"], tmp_path / "merged.dat"
             )
 
 

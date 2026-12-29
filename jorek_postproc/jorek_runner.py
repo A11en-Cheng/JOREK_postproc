@@ -15,7 +15,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, List, Optional, Sequence, Union
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Union
 
 
 DEFAULT_BASE_EXPRESSIONS = ("R", "Z", "phi", "theta", "Psi_N")
@@ -287,6 +287,7 @@ def run_command_script(
     log_path: Optional[Union[str, Path]] = None,
     script_path: Optional[Union[str, Path]] = None,
     emit_only: bool = False,
+    extra_env: Optional[Dict[str, str]] = None,
 ) -> PostprocResult:
     """
     Save and/or run a ``jorek2_postproc`` command script.
@@ -322,6 +323,11 @@ def run_command_script(
         command = []
     command.append(str(binary_path))
 
+    env = None
+    if extra_env:
+        env = os.environ.copy()
+        env.update({str(key): str(value) for key, value in extra_env.items()})
+
     saved_log: Optional[str] = None
     try:
         proc = subprocess.run(
@@ -332,6 +338,7 @@ def run_command_script(
             capture_output=True,
             timeout=timeout,
             check=False,
+            env=env,
         )
     except FileNotFoundError as exc:
         raise PostprocError("无法启动 jorek2_postproc ({}): {}".format(binary_path, exc)) from exc
@@ -376,6 +383,36 @@ def run_command_script(
         log_path=saved_log,
         command=command,
     )
+
+
+def merge_boundary_quantity_files(
+    paths: Sequence[Union[str, Path]],
+    output_path: Union[str, Path],
+) -> str:
+    """
+    Merge ``boundary_quantities*.dat`` files produced for disjoint timesteps.
+
+    The first file is copied completely; for the remaining files the repeated
+    column header lines before the first ``# time step`` block are skipped (same
+    idea as the awk merge used in JOREK's ``util/auto_spi_diagnostics.sh``).
+    """
+    existing = [Path(item) for item in paths if Path(item).is_file()]
+    if not existing:
+        raise PostprocError("没有可合并的 boundary_quantities 数据文件")
+
+    target = Path(output_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(target, "w", encoding="utf-8") as dst:
+        for index, source in enumerate(existing):
+            allow_all = index == 0
+            with open(source, "r", encoding="utf-8") as src:
+                for line in src:
+                    if not allow_all:
+                        if not line.startswith("# time step"):
+                            continue
+                        allow_all = True
+                    dst.write(line)
+    return str(target)
 
 
 def find_boundary_output(

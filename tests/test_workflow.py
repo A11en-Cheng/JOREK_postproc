@@ -1,11 +1,14 @@
 """Tests for the TOML workflow configuration and runner."""
 
+import re
 import textwrap
+import threading
 from pathlib import Path
 
 import pytest
 
 from jorek_postproc import workflow as wf_mod
+from jorek_postproc.io import read_boundary_file
 from jorek_postproc.jorek_runner import PostprocResult
 from jorek_postproc.workflow import (
     WorkflowConfigError,
@@ -207,9 +210,298 @@ class TestLoadWorkflow:
         with pytest.raises(WorkflowConfigError):
             load_workflow(path)
 
+    def test_parallel_workers_validation(self, tmp_path):
+        for raw_value in ("0", "-1", "true", '"2"', "1.5"):
+            path = _write_config(
+                tmp_path,
+                """
+                [jorek2_postproc]
+                parallel_workers = {}
+
+                [[tasks]]
+                name = "t"
+                type = "plot_set"
+                timesteps = [4200]
+                boundary_file = "data.dat"
+                """.format(raw_value),
+            )
+            with pytest.raises(WorkflowConfigError):
+                load_workflow(path)
+
+        path = _write_config(
+            tmp_path,
+            """
+            [jorek2_postproc]
+            parallel_workers = 4
+            omp_num_threads = 2
+
+            [[tasks]]
+            name = "t"
+            type = "plot_set"
+            timesteps = [4200]
+            boundary_file = "data.dat"
+            """,
+        )
+        wf = load_workflow(path)
+        assert wf.postproc["parallel_workers"] == 4
+        assert wf.postproc["omp_num_threads"] == 2
+
+    def test_omp_num_threads_validation(self, tmp_path):
+        for body in (
+            "[jorek2_postproc]\nomp_num_threads = 0\n",
+            '[[tasks]]\nname = "t"\ntype = "plot_set"\ntimesteps = [4200]\n'
+            'boundary_file = "data.dat"\npostproc = { omp_num_threads = false }\n',
+        ):
+            path = _write_config(
+                tmp_path,
+                body
+                + '\n[[tasks]]\nname = "t2"\ntype = "plot_set"\ntimesteps = [4200]\n'
+                'boundary_file = "data.dat"\n',
+            )
+            with pytest.raises(WorkflowConfigError):
+                load_workflow(path)
+
     def test_missing_file(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             load_workflow(tmp_path / "nope.toml")
+
+
+class TestParallelHelpers:
+    def test_split_timesteps_contiguous(self):
+        chunks = wf_mod._split_timesteps(
+            ["004203", "004200", "004201", "004202"], 2
+        )
+        assert chunks == [["004200", "004201"], ["004202", "004203"]]
+        assert wf_mod._split_timesteps(["004200"], 4) == [["004200"]]
+        assert wf_mod._split_timesteps(["004200", "004201", "004202"], 2) == [
+            ["004200", "004201"],
+            ["004202"],
+        ]
+
+
+def _parse_for_steps(script_text):
+    """Extract expanded timesteps from a generated postproc script."""
+    steps = []
+    for line in script_text.splitlines():
+        line = line.strip()
+        match = re.match(r"for step (\d+) to (\d+) by (\d+) do$", line)
+        if match:
+            start, stop, inc = [int(value) for value in match.groups()]
+            steps.extend(range(start, stop + 1, inc))
+            continue
+        match = re.match(r"for step (\d+) do$", line)
+        if match:
+            steps.append(int(match.group(1)))
+    return steps
+
+
+class TestParallelExecution:
+    def test_parallel_boundary_generation_splits_and_merges(
+        self, tmp_path, monkeypatch
+    ):
+        (tmp_path / "run").mkdir()
+        path = _write_config(
+            tmp_path,
+            """
+            [project]
+            output_dir = "out"
+
+            [jorek2_postproc]
+            run_dir = "run"
+            parallel_workers = 2
+            omp_num_threads = 1
+
+            [[tasks]]
+            name = "heatflux"
+            type = "plot_set"
+            timesteps = [4200, 4201, 4202, 4203]
+            data_name = "heatF_tot_cd"
+            use_jorek2_postproc = true
+            """,
+        )
+        wf = load_workflow(path)
+        barrier = threading.Barrier(2, timeout=5)
+        lock = threading.Lock()
+        calls = []
+
+        def fake_run(script_text, run_dir, **kwargs):
+            # 若两个分块未并发启动，barrier 会超时抛错，测试失败
+            barrier.wait()
+            postproc_line = next(
+                line
+                for line in script_text.splitlines()
+                if line.startswith("set_postproc_dir ")
+            )
+            postproc_dir = Path(postproc_line.split(None, 1)[1])
+            steps = _parse_for_steps(script_text)
+            with lock:
+                calls.append((steps, kwargs.get("extra_env")))
+            script_path = kwargs.get("script_path")
+            if script_path:
+                Path(script_path).parent.mkdir(parents=True, exist_ok=True)
+                Path(script_path).write_text(script_text, encoding="utf-8")
+            postproc_dir.mkdir(parents=True, exist_ok=True)
+            output = postproc_dir / "boundary_quantities_s{}.dat".format(steps[0])
+            lines = ["# R Z phi theta heatF_tot_cd"]
+            for step in steps:
+                lines.append(
+                    "# time step #{:06d},  t_now = {:f}".format(step, float(step))
+                )
+                lines.append("1.0 2.0 0.0 0.0 {:f}".format(float(step)))
+            output.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return PostprocResult(
+                returncode=0,
+                script_path=script_path,
+                log_path=kwargs.get("log_path"),
+            )
+
+        captured = {}
+        monkeypatch.setattr(
+            wf_mod, "find_postproc_binary", lambda *a, **k: "/fake/postproc"
+        )
+        monkeypatch.setattr(wf_mod, "run_command_script", fake_run)
+        monkeypatch.setattr(
+            wf_mod,
+            "_execute_plot_task",
+            lambda conf, task_type: captured.update(
+                {"conf": conf, "task_type": task_type}
+            ),
+        )
+
+        assert run_workflow(wf) == 0
+        assert sorted(call[0] for call in calls) == [[4200, 4201], [4202, 4203]]
+        assert all(call[1] == {"OMP_NUM_THREADS": "1"} for call in calls)
+
+        merged = tmp_path / "out" / "heatflux" / "boundary_quantities_merged.dat"
+        assert Path(captured["conf"].file_path) == merged
+        assert captured["task_type"] == "plot_set"
+        col_names, blocks, t_mapping = read_boundary_file(str(merged))
+        assert col_names == ["R", "Z", "phi", "theta", "heatF_tot_cd"]
+        assert set(blocks) == {"004200", "004201", "004202", "004203"}
+        assert t_mapping["004203"] == pytest.approx(4203.0)
+
+        chunk_root = tmp_path / "out" / "heatflux" / "jorek2_postproc"
+        assert (chunk_root / "chunk_0" / "postproc_heatflux.txt").is_file()
+        assert (chunk_root / "chunk_1" / "postproc_heatflux.txt").is_file()
+
+    def test_parallel_standalone_postproc_uses_isolated_dir(
+        self, tmp_path, monkeypatch
+    ):
+        (tmp_path / "run").mkdir()
+        path = _write_config(
+            tmp_path,
+            """
+            [project]
+            output_dir = "out"
+
+            [jorek2_postproc]
+            run_dir = "run"
+            postproc_dir = "postproc"
+            parallel_workers = 2
+
+            [[tasks]]
+            name = "pp"
+            type = "jorek2_postproc"
+            timesteps = [4200]
+            setup = ["set surfaces 100"]
+            body = ["fluxsurfaces"]
+            """,
+        )
+        wf = load_workflow(path)
+        scripts = []
+
+        def fake_run(script_text, run_dir, **kwargs):
+            scripts.append(script_text)
+            return PostprocResult(
+                returncode=0,
+                script_path=kwargs.get("script_path"),
+                log_path=kwargs.get("log_path"),
+            )
+
+        monkeypatch.setattr(
+            wf_mod, "find_postproc_binary", lambda *a, **k: "/fake/postproc"
+        )
+        monkeypatch.setattr(wf_mod, "run_command_script", fake_run)
+
+        assert run_workflow(wf) == 0
+        assert len(scripts) == 1
+        assert (
+            "set_postproc_dir {}".format(
+                tmp_path / "out" / "pp" / "jorek2_postproc"
+            )
+            in scripts[0]
+        )
+
+    def test_parallel_skips_disabled_and_runs_plain_plot(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        data_file = tmp_path / "data.dat"
+        data_file.write_text("", encoding="utf-8")
+        path = _write_config(
+            tmp_path,
+            """
+            [jorek2_postproc]
+            run_dir = "run"
+            parallel_workers = 2
+
+            [[tasks]]
+            name = "off"
+            type = "plot_set"
+            enabled = false
+            timesteps = [4200]
+            use_jorek2_postproc = true
+
+            [[tasks]]
+            name = "plain"
+            type = "plot_set"
+            timesteps = [4200]
+            boundary_file = "data.dat"
+            """,
+        )
+        wf = load_workflow(path)
+        seen = []
+        monkeypatch.setattr(
+            wf_mod,
+            "run_command_script",
+            lambda *a, **k: pytest.fail("禁用任务的 postproc 不应执行"),
+        )
+        monkeypatch.setattr(
+            wf_mod,
+            "_execute_plot_task",
+            lambda conf, task_type: seen.append(Path(conf.output_dir).name),
+        )
+
+        assert run_workflow(wf) == 0
+        assert seen == ["plain"]
+        assert "[SKIP] off" in capsys.readouterr().out
+
+    def test_parallel_dry_run_does_not_execute(self, tmp_path, monkeypatch):
+        path = _write_config(
+            tmp_path,
+            """
+            [jorek2_postproc]
+            run_dir = "run"
+            parallel_workers = 2
+
+            [[tasks]]
+            name = "t1"
+            type = "plot_set"
+            timesteps = [4200]
+            use_jorek2_postproc = true
+            """,
+        )
+        wf = load_workflow(path)
+        monkeypatch.setattr(
+            wf_mod,
+            "run_command_script",
+            lambda *a, **k: pytest.fail("dry-run 不应执行 postproc"),
+        )
+        monkeypatch.setattr(
+            wf_mod,
+            "_execute_plot_task",
+            lambda *a, **k: pytest.fail("dry-run 不应执行绘图"),
+        )
+        assert run_workflow(wf, dry_run=True) == 0
 
 
 class TestBuildProcessingConfig:

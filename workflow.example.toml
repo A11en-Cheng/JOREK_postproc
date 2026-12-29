@@ -27,6 +27,20 @@ run_dir = "/path/to/jorek_run"
 namelist = "input"
 units = "jorek"                 # "jorek" / "si" / "none"
 postproc_dir = "postproc"
+# 并行生成 postproc 数据的进程数（默认 1 = 顺序执行）。
+# 设为 N>1 时（参考 JOREK util/auto_spi_diagnostics.sh 的做法）：
+#   - use_jorek2_postproc = true 的任务会按 timesteps 拆成至多 N 个连续分块，
+#     每个分块启动一个独立的 jorek2_postproc 进程，结束后合并为
+#     <任务输出目录>/boundary_quantities_merged.dat；
+#   - 并行模式下生成的原始数据会写入各任务输出目录下的 jorek2_postproc/ 隔离目录，
+#     避免多个进程同时写同一个 postproc_dir 冲突；
+#   - standalone 的 jorek2_postproc 任务之间也会并发执行（每个任务一进程）。
+# 注意：每个进程会各自读入 restart 数据，酌情考虑内存占用。
+parallel_workers = 1
+# 可选：为每个 jorek2_postproc 进程设置 OMP_NUM_THREADS（不写则继承当前环境）。
+# 若命令内部使用 OpenMP（如 four2d），建议 parallel_workers * omp_num_threads ≈ CPU 核数；
+# boundary_quantities 本身基本是单线程，可设 omp_num_threads = 1。
+# omp_num_threads = 1
 # binary = ""                   # 留空时自动搜索 JOREK2_POSTPROC 环境变量、PATH、~/JOREK_code/*/jorek2_postproc
 # expressions = ["R", "Z", "phi", "theta", "Psi_N"]
 # boundary_args = ["-3.1415", "3.1415", "1080"]  # 传给 boundary_quantities；省略则仅输出 phi=0 单平面

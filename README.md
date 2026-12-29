@@ -59,6 +59,13 @@ python -m jorek_postproc run workflow.toml --emit-only  # 只生成 postproc 命
 - `jorek2_postproc` 可执行文件查找顺序：配置项 `binary` → 环境变量
   `JOREK2_POSTPROC` → `PATH` → `~/JOREK_code/*/jorek2_postproc`。若尚未编译，
   可在 JOREK 仓库中执行 `make jorek2_postproc`。
+- `[jorek2_postproc] parallel_workers = N` 可开启进程级并行数据生成：
+  `use_jorek2_postproc = true` 的任务会按时间步拆分为至多 N 个连续分块，
+  分别启动独立的 `jorek2_postproc` 进程（类似 JOREK
+  `util/auto_spi_diagnostics.sh`），完成后自动合并为
+  `<任务输出目录>/boundary_quantities_merged.dat` 再绘图；并行模式下分块数据写入
+  各任务输出目录下的 `jorek2_postproc/` 隔离目录，避免冲突。
+  还可用 `omp_num_threads` 为每个 postproc 进程设置 `OMP_NUM_THREADS`。
 - 相对路径一律相对于 TOML 配置文件所在目录解析；`timesteps` 支持数组和
   `"起:止[:步长]"` 范围写法。
 

@@ -478,3 +478,32 @@ overall = true
   `launcher = "mpirun -np 1"` 指定启动方式。
 - 相对路径均相对于 TOML 配置文件所在目录解析；若设置了任务的 `boundary_file`，
   工作流也会尝试相对于 `run_dir` 解析。
+
+**并行生成 postproc 数据（`parallel_workers`）**:
+
+`jorek2_postproc` 的时间步 `for step` 循环是串行的，但可以把不同时间步/任务分给多个独立进程
+同时运行（与 JOREK `util/auto_spi_diagnostics.sh` 的做法一致：按时间步分段、后台并发、
+最后合并输出文件）：
+
+```toml
+[jorek2_postproc]
+run_dir = "/path/to/jorek_run"
+parallel_workers = 4      # 默认 1（顺序）；>1 开启进程级并行
+omp_num_threads = 1       # 可选：传给每个 postproc 进程的 OMP_NUM_THREADS
+```
+
+- `use_jorek2_postproc = true` 的任务：把 `timesteps` 按升序拆成至多 `parallel_workers` 个连续分块，
+  每块生成独立脚本/日志并启动一个 `jorek2_postproc` 进程（写入
+  `<任务输出目录>/jorek2_postproc/chunk_N/postproc/` 隔离目录，避免冲突）；
+  全部完成后自动合并为 `<任务输出目录>/boundary_quantities_merged.dat` 再进入绘图。
+- `type = "jorek2_postproc"` 任务：每个任务一个进程并与其他任务并发；
+  生成型脚本（`setup`/`body`）的输出目录会隔离到 `<任务输出目录>/jorek2_postproc/`，
+  使用原始 `script` 时无法改写脚本内的 `set_postproc_dir`，需自行保证各进程输出目录不同。
+- 绘图阶段仍在主进程中按任务顺序执行，只在 postproc 数据生成阶段并发。
+- `--dry-run` / `--emit-only` 不做并行拆分，仍输出未拆分的单任务脚本。
+- 线程数建议：`parallel_workers * omp_num_threads` 接近可用 CPU 核数；
+  `boundary_quantities` 基本为单线程，`omp_num_threads = 1` 即可；若使用 `four2d` 等
+  内部带 OpenMP 的命令，可适当增大 `omp_num_threads`。
+- 注意每个进程都会各自读入 restart 数据，`parallel_workers` 较大时需留意内存占用。
+- 并行模式会改变 postproc 原始输出位置（移入任务输出目录），若需要固定共享 `postproc_dir`
+  布局，请保持 `parallel_workers = 1`。

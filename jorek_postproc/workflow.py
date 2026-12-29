@@ -17,6 +17,7 @@ import argparse
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -41,6 +42,7 @@ from .jorek_runner import (
     build_command_script,
     find_boundary_output,
     find_postproc_binary,
+    merge_boundary_quantity_files,
     resolve_path,
     run_command_script,
 )
@@ -62,7 +64,10 @@ POSTPROC_OPTION_KEYS = {
     "nsub_bnd",
     "launcher",
     "timeout",
+    "omp_num_threads",
 }
+
+GLOBAL_POSTPROC_KEYS = POSTPROC_OPTION_KEYS | {"parallel_workers"}
 
 COMMON_TASK_KEYS = {
     "name",
@@ -241,6 +246,14 @@ def normalize_timesteps(value: Any) -> List[str]:
     return result
 
 
+def _validate_positive_int(value: Any, where: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise WorkflowConfigError(
+            "{} 必须是 >= 1 的整数，当前: {!r}".format(where, value)
+        )
+    return int(value)
+
+
 def load_workflow(config_path: Any) -> WorkflowConfig:
     """Load and validate a TOML workflow configuration file."""
     path = Path(os.path.expanduser(str(config_path)))
@@ -262,7 +275,15 @@ def load_workflow(config_path: Any) -> WorkflowConfig:
     _check_mapping(defaults, "[defaults]", DEFAULTABLE_KEYS)
 
     postproc = data.get("jorek2_postproc", {})
-    _check_mapping(postproc, "[jorek2_postproc]", POSTPROC_OPTION_KEYS)
+    _check_mapping(postproc, "[jorek2_postproc]", GLOBAL_POSTPROC_KEYS)
+    if "parallel_workers" in postproc:
+        _validate_positive_int(
+            postproc["parallel_workers"], "[jorek2_postproc].parallel_workers"
+        )
+    if "omp_num_threads" in postproc:
+        _validate_positive_int(
+            postproc["omp_num_threads"], "[jorek2_postproc].omp_num_threads"
+        )
 
     tasks_raw = data.get("tasks")
     if not isinstance(tasks_raw, list) or not tasks_raw:
@@ -303,6 +324,11 @@ def load_workflow(config_path: Any) -> WorkflowConfig:
                 "任务 '{}'.postproc".format(name),
                 POSTPROC_OPTION_KEYS,
             )
+            if "omp_num_threads" in raw_task["postproc"]:
+                _validate_positive_int(
+                    raw_task["postproc"]["omp_num_threads"],
+                    "任务 '{}'.postproc.omp_num_threads".format(name),
+                )
 
         if task_type == "jorek2_postproc":
             if not any(key in raw_task for key in ("script", "setup", "body")):
@@ -377,6 +403,17 @@ def _build_postproc_settings(
     if isinstance(extra, dict):
         settings.update(extra)
     return settings
+
+
+def _parallel_workers(wf: WorkflowConfig) -> int:
+    return int(wf.postproc.get("parallel_workers", 1))
+
+
+def _postproc_env(settings: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    omp_threads = settings.get("omp_num_threads")
+    if omp_threads is None:
+        return None
+    return {"OMP_NUM_THREADS": str(_validate_positive_int(omp_threads, "omp_num_threads"))}
 
 
 def _parse_timeout(value: Any) -> Optional[float]:
@@ -677,6 +714,42 @@ def _format_conf_summary(conf: ProcessingConfig) -> str:
 # Task execution
 # ---------------------------------------------------------------------------
 
+def _run_standalone_postproc(
+    wf: WorkflowConfig,
+    task: Dict[str, Any],
+    settings: Dict[str, Any],
+    out_dir: Path,
+    quiet: bool = False,
+) -> str:
+    script_text = _build_standalone_postproc_script(wf, task, settings)
+    script_path = out_dir / "postproc_{}.txt".format(task["name"])
+    log_path = out_dir / "postproc_{}.log".format(task["name"])
+
+    run_dir = _require_run_dir(wf, settings, task["name"])
+    binary = find_postproc_binary(
+        settings.get("binary"), base_dir=wf.base_dir, run_dir=run_dir
+    )
+    if not quiet:
+        print("运行 jorek2_postproc: {}".format(binary))
+        print("工作目录: {}".format(run_dir))
+    result = run_command_script(
+        script_text,
+        run_dir=run_dir,
+        binary=binary,
+        launcher=settings.get("launcher"),
+        timeout=_parse_timeout(settings.get("timeout")),
+        log_path=log_path,
+        script_path=script_path,
+        extra_env=_postproc_env(settings),
+    )
+    if not quiet:
+        print("  命令脚本: {}".format(result.script_path))
+        print("  运行日志: {}".format(result.log_path))
+    return "postproc 完成 (输出目录: {})".format(
+        settings.get("postproc_dir", DEFAULT_POSTPROC_DIR)
+    )
+
+
 def _run_postproc_task(
     wf: WorkflowConfig,
     task: Dict[str, Any],
@@ -687,7 +760,6 @@ def _run_postproc_task(
     script_text = _build_standalone_postproc_script(wf, task, settings)
     out_dir = _task_output_dir(wf, task)
     script_path = out_dir / "postproc_{}.txt".format(task["name"])
-    log_path = out_dir / "postproc_{}.log".format(task["name"])
 
     if dry_run:
         print("[dry-run] jorek2_postproc 命令脚本:")
@@ -700,26 +772,7 @@ def _run_postproc_task(
         print("已生成 postproc 命令脚本: {}".format(script_path))
         return "脚本已生成: {}".format(script_path)
 
-    run_dir = _require_run_dir(wf, settings, task["name"])
-    binary = find_postproc_binary(
-        settings.get("binary"), base_dir=wf.base_dir, run_dir=run_dir
-    )
-    print("运行 jorek2_postproc: {}".format(binary))
-    print("工作目录: {}".format(run_dir))
-    result = run_command_script(
-        script_text,
-        run_dir=run_dir,
-        binary=binary,
-        launcher=settings.get("launcher"),
-        timeout=_parse_timeout(settings.get("timeout")),
-        log_path=log_path,
-        script_path=script_path,
-    )
-    print("  命令脚本: {}".format(result.script_path))
-    print("  运行日志: {}".format(result.log_path))
-    return "postproc 完成 (输出目录: {})".format(
-        settings.get("postproc_dir", DEFAULT_POSTPROC_DIR)
-    )
+    return _run_standalone_postproc(wf, task, settings, out_dir)
 
 
 def _run_boundary_postproc(
@@ -728,6 +781,7 @@ def _run_boundary_postproc(
     settings: Dict[str, Any],
     timesteps: Sequence[str],
     out_dir: Path,
+    quiet: bool = False,
 ) -> Path:
     run_dir = _require_run_dir(wf, settings, task["name"])
     script_text = _build_boundary_postproc_script(task, settings, timesteps)
@@ -737,8 +791,9 @@ def _run_boundary_postproc(
     binary = find_postproc_binary(
         settings.get("binary"), base_dir=wf.base_dir, run_dir=run_dir
     )
-    print("运行 jorek2_postproc 生成边界量数据: {}".format(binary))
-    print("工作目录: {}".format(run_dir))
+    if not quiet:
+        print("运行 jorek2_postproc 生成边界量数据: {}".format(binary))
+        print("工作目录: {}".format(run_dir))
     started = time.time()
     result = run_command_script(
         script_text,
@@ -748,9 +803,11 @@ def _run_boundary_postproc(
         timeout=_parse_timeout(settings.get("timeout")),
         log_path=log_path,
         script_path=script_path,
+        extra_env=_postproc_env(settings),
     )
-    print("  命令脚本: {}".format(result.script_path))
-    print("  运行日志: {}".format(result.log_path))
+    if not quiet:
+        print("  命令脚本: {}".format(result.script_path))
+        print("  运行日志: {}".format(result.log_path))
 
     postproc_dir_raw = settings.get("postproc_dir", DEFAULT_POSTPROC_DIR)
     postproc_dir = Path(os.path.expanduser(str(postproc_dir_raw)))
@@ -778,7 +835,8 @@ def _run_boundary_postproc(
             "postproc 已运行，但未在 {} 找到 boundary_quantities*.dat；"
             "请检查 postproc 日志 {}".format(postproc_dir, log_path)
         )
-    print("  自动定位边界量数据: {}".format(found))
+    if not quiet:
+        print("  自动定位边界量数据: {}".format(found))
     return Path(found)
 
 
@@ -804,11 +862,19 @@ def _run_plot_task(
     task: Dict[str, Any],
     dry_run: bool,
     emit_only: bool,
+    boundary_file: Optional[Path] = None,
 ) -> str:
     merged = _merged_task(wf, task)
     timesteps = normalize_timesteps(merged["timesteps"])
     out_dir = _task_output_dir(wf, merged)
     settings = _build_postproc_settings(wf, merged)
+
+    if boundary_file is not None:
+        conf = build_processing_config(wf, merged, boundary_file, out_dir)
+        if not boundary_file.is_file():
+            raise FileNotFoundError("边界量数据文件不存在: {}".format(boundary_file))
+        _execute_plot_task(conf, task["type"])
+        return "输出目录: {}".format(conf.output_dir)
 
     use_postproc = bool(merged.get("use_jorek2_postproc", False))
 
@@ -822,7 +888,7 @@ def _run_plot_task(
         print("已生成 postproc 命令脚本: {}".format(script_path))
         return "脚本已生成: {}".format(script_path)
 
-    boundary_file: Optional[Path] = None
+    generated_boundary_file: Optional[Path] = None
     if use_postproc:
         script_text = _build_boundary_postproc_script(merged, settings, timesteps)
         if dry_run:
@@ -830,24 +896,28 @@ def _run_plot_task(
             print(script_text.rstrip())
             raw_bf = merged.get("boundary_file")
             placeholder = resolve_path(raw_bf, wf.base_dir) if raw_bf else Path("<自动定位>")
-            boundary_file = placeholder
+            generated_boundary_file = placeholder
         else:
-            boundary_file = _run_boundary_postproc(wf, merged, settings, timesteps, out_dir)
+            generated_boundary_file = _run_boundary_postproc(
+                wf, merged, settings, timesteps, out_dir
+            )
     else:
         raw_bf = merged.get("boundary_file")
         if not raw_bf:
             raise WorkflowConfigError("任务 '{}' 缺少 boundary_file".format(task["name"]))
-        boundary_file = resolve_path(raw_bf, wf.base_dir)
+        generated_boundary_file = resolve_path(raw_bf, wf.base_dir)
 
-    conf = build_processing_config(wf, merged, boundary_file, out_dir)
+    conf = build_processing_config(wf, merged, generated_boundary_file, out_dir)
 
     if dry_run:
         print("[dry-run] 绘图任务参数:")
         print(_format_conf_summary(conf))
         return "dry-run"
 
-    if boundary_file is None or not boundary_file.is_file():
-        raise FileNotFoundError("边界量数据文件不存在: {}".format(boundary_file))
+    if generated_boundary_file is None or not generated_boundary_file.is_file():
+        raise FileNotFoundError(
+            "边界量数据文件不存在: {}".format(generated_boundary_file)
+        )
 
     _execute_plot_task(conf, task["type"])
     return "输出目录: {}".format(conf.output_dir)
@@ -862,6 +932,250 @@ def _run_task(
     if task["type"] == "jorek2_postproc":
         return _run_postproc_task(wf, task, dry_run=dry_run, emit_only=emit_only)
     return _run_plot_task(wf, task, dry_run=dry_run, emit_only=emit_only)
+
+
+def _split_timesteps(timesteps: Sequence[str], workers: int) -> List[List[str]]:
+    """Split sorted timesteps into at most ``workers`` contiguous chunks."""
+    steps = sorted(set(timesteps), key=lambda item: int(item))
+    if not steps:
+        return []
+    if workers <= 1 or len(steps) <= 1:
+        return [steps]
+    count = min(workers, len(steps))
+    base, remainder = divmod(len(steps), count)
+    chunks: List[List[str]] = []
+    start = 0
+    for index in range(count):
+        size = base + (1 if index < remainder else 0)
+        chunks.append(steps[start:start + size])
+        start += size
+    return chunks
+
+
+def _prepare_parallel_generation_jobs(
+    wf: WorkflowConfig,
+    tasks: Sequence[Dict[str, Any]],
+    workers: int,
+) -> List[Dict[str, Any]]:
+    """
+    Prepare postproc generation jobs for parallel execution.
+
+    Plot tasks using ``use_jorek2_postproc`` are split by timesteps into at
+    most ``workers`` contiguous chunks (similar to the worker loop in JOREK's
+    ``util/auto_spi_diagnostics.sh``).  Standalone ``jorek2_postproc`` tasks
+    run as one job each.  In parallel mode generated data is written into
+    isolated directories under each task's output directory to avoid filename
+    collisions between concurrent processes.
+    """
+    jobs: List[Dict[str, Any]] = []
+    for task in tasks:
+        if not task.get("enabled", True):
+            continue
+        name = task["name"]
+
+        if task["type"] == "jorek2_postproc":
+            settings = _build_postproc_settings(wf, task, include_top_level=True)
+            out_dir = _task_output_dir(wf, task)
+            job_task = dict(task)
+            if task.get("script") is None:
+                settings = dict(settings)
+                settings["postproc_dir"] = str(out_dir / "jorek2_postproc")
+            jobs.append(
+                {
+                    "task_name": name,
+                    "kind": "standalone",
+                    "chunk_index": 0,
+                    "chunk_steps": [],
+                    "job_task": job_task,
+                    "settings": settings,
+                    "out_dir": out_dir,
+                    "label": "{} (jorek2_postproc)".format(name),
+                    "display_target": (
+                        "(脚本内指定)"
+                        if task.get("script") is not None
+                        else settings.get("postproc_dir", DEFAULT_POSTPROC_DIR)
+                    ),
+                }
+            )
+        elif task.get("use_jorek2_postproc", False):
+            merged = _merged_task(wf, task)
+            timesteps = normalize_timesteps(merged["timesteps"])
+            task_out = _task_output_dir(wf, merged)
+            base_settings = _build_postproc_settings(wf, merged)
+            for index, chunk in enumerate(_split_timesteps(timesteps, workers)):
+                chunk_out = task_out / "jorek2_postproc" / "chunk_{}".format(index)
+                settings = dict(base_settings)
+                settings["postproc_dir"] = str(chunk_out / "postproc")
+                job_task = dict(merged)
+                job_task["timesteps"] = list(chunk)
+                job_task.pop("boundary_file", None)
+                jobs.append(
+                    {
+                        "task_name": name,
+                        "kind": "boundary_chunk",
+                        "chunk_index": index,
+                        "chunk_steps": list(chunk),
+                        "job_task": job_task,
+                        "settings": settings,
+                        "out_dir": chunk_out,
+                        "label": "{} chunk {} [{}]".format(
+                            name, index, ",".join(chunk)
+                        ),
+                        "display_target": settings["postproc_dir"],
+                    }
+                )
+    return jobs
+
+
+def _execute_parallel_job(wf: WorkflowConfig, job: Dict[str, Any]) -> Any:
+    """Run one generation job (launches its own jorek2_postproc subprocess)."""
+    if job["kind"] == "standalone":
+        return _run_standalone_postproc(
+            wf, job["job_task"], job["settings"], job["out_dir"], quiet=True
+        )
+    return _run_boundary_postproc(
+        wf,
+        job["job_task"],
+        job["settings"],
+        job["chunk_steps"],
+        job["out_dir"],
+        quiet=True,
+    )
+
+
+def _run_workflow_parallel(
+    wf: WorkflowConfig,
+    tasks: Sequence[Dict[str, Any]],
+    workers: int,
+) -> int:
+    """Generate postproc data concurrently, then run plot tasks sequentially."""
+    jobs = _prepare_parallel_generation_jobs(wf, tasks, workers)
+    print("=" * 70)
+    print(
+        "并行模式: parallel_workers={}, 数据生成子任务数={}".format(workers, len(jobs))
+    )
+    omp_threads = wf.postproc.get("omp_num_threads")
+    if omp_threads is not None:
+        print("每个 jorek2_postproc 进程 OMP_NUM_THREADS={}".format(omp_threads))
+    print("=" * 70)
+
+    job_results: Dict[Tuple[str, int], Tuple[bool, Any]] = {}
+    if jobs:
+        # 每个工作线程内部启动独立的 jorek2_postproc 子进程；线程只负责调度等待
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            future_map = {}
+            for job in jobs:
+                target = job.get(
+                    "display_target",
+                    job["settings"].get("postproc_dir", "(脚本内指定)"),
+                )
+                print("[并行] 提交 {} -> {}".format(job["label"], target))
+                future = executor.submit(_execute_parallel_job, wf, job)
+                future_map[future] = job
+            for future in as_completed(future_map):
+                job = future_map[future]
+                key = (job["task_name"], job["chunk_index"])
+                try:
+                    value = future.result()
+                    job_results[key] = (True, value)
+                    print("[并行] 完成 {}".format(job["label"]))
+                except Exception as exc:  # noqa: BLE001
+                    detail = "{}: {}".format(type(exc).__name__, exc)
+                    job_results[key] = (False, detail)
+                    print("[并行] 失败 {}: {}".format(job["label"], detail))
+
+    results: List[Tuple[str, str, str]] = []
+    for task in tasks:
+        name = task["name"]
+        print("=" * 70)
+        print("任务: {}  (type={})".format(name, task["type"]))
+        print("=" * 70)
+        if not task.get("enabled", True):
+            detail = "enabled = false，已跳过"
+            results.append((name, "SKIP", detail))
+            print("○ 任务 '{}' 已禁用，跳过".format(name))
+            continue
+
+        if task["type"] == "jorek2_postproc":
+            ok, value = job_results.get((name, 0), (False, "postproc 任务未执行"))
+            detail = str(value)
+            if ok:
+                results.append((name, "OK", detail))
+                print("✓ 任务 '{}' 完成: {}".format(name, detail))
+            else:
+                results.append((name, "FAIL", detail))
+                print("✗ 任务 '{}' 失败: {}".format(name, detail))
+            continue
+
+        if task.get("use_jorek2_postproc", False):
+            chunk_jobs = sorted(
+                [job for job in jobs if job["task_name"] == name],
+                key=lambda item: item["chunk_index"],
+            )
+            boundary_files: List[Path] = []
+            failures: List[str] = []
+            for job in chunk_jobs:
+                ok, value = job_results.get(
+                    (name, job["chunk_index"]), (False, "未执行")
+                )
+                if ok:
+                    boundary_files.append(Path(value))
+                else:
+                    failures.append("chunk {}: {}".format(job["chunk_index"], value))
+            if failures:
+                detail = "; ".join(failures)
+                results.append((name, "FAIL", detail))
+                print("✗ 任务 '{}' 失败: {}".format(name, detail))
+                continue
+            try:
+                if len(boundary_files) > 1:
+                    merged_path = (
+                        _task_output_dir(wf, _merged_task(wf, task))
+                        / "boundary_quantities_merged.dat"
+                    )
+                    merge_boundary_quantity_files(boundary_files, merged_path)
+                    print(
+                        "  已合并 {} 个分块数据 -> {}".format(
+                            len(boundary_files), merged_path
+                        )
+                    )
+                    plot_boundary_file = merged_path
+                elif boundary_files:
+                    plot_boundary_file = boundary_files[0]
+                else:
+                    raise WorkflowConfigError(
+                        "任务 '{}' 没有生成任何 postproc 分块数据".format(name)
+                    )
+                detail = _run_plot_task(
+                    wf,
+                    task,
+                    dry_run=False,
+                    emit_only=False,
+                    boundary_file=plot_boundary_file,
+                )
+                results.append((name, "OK", detail))
+                print("✓ 任务 '{}' 完成: {}".format(name, detail))
+            except Exception as exc:  # noqa: BLE001
+                detail = "{}: {}".format(type(exc).__name__, exc)
+                results.append((name, "FAIL", detail))
+                print("✗ 任务 '{}' 失败: {}".format(name, detail))
+            continue
+
+        try:
+            detail = _run_plot_task(wf, task, dry_run=False, emit_only=False)
+            results.append((name, "OK", detail))
+            print("✓ 任务 '{}' 完成: {}".format(name, detail))
+        except Exception as exc:  # noqa: BLE001
+            detail = "{}: {}".format(type(exc).__name__, exc)
+            results.append((name, "FAIL", detail))
+            print("✗ 任务 '{}' 失败: {}".format(name, detail))
+
+    print("=" * 70)
+    print("工作流汇总:")
+    for name, status, detail in results:
+        print("  [{}] {}: {}".format(status, name, detail))
+    print("=" * 70)
+    return 0 if all(status != "FAIL" for _, status, _ in results) else 1
 
 
 def run_workflow(
@@ -883,6 +1197,15 @@ def run_workflow(
                 )
             )
         tasks = [task for task in tasks if task["name"] in wanted]
+
+    workers = _parallel_workers(wf)
+    if workers > 1 and not dry_run and not emit_only:
+        return _run_workflow_parallel(wf, tasks, workers)
+    if workers > 1:
+        print(
+            "[提示] parallel_workers={} 仅在正常执行时生效；"
+            "当前 dry-run/emit-only 不拆分并行任务".format(workers)
+        )
 
     results: List[Tuple[str, str, str]] = []
     for task in tasks:
@@ -967,6 +1290,9 @@ def workflow_cli(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.list:
         print("配置文件: {}".format(wf.path))
+        workers = _parallel_workers(wf)
+        if workers > 1:
+            print("并行进程数 (parallel_workers): {}".format(workers))
         for task in wf.tasks:
             extra = ""
             if "timesteps" in task:

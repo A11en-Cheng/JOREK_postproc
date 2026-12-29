@@ -81,8 +81,7 @@ def run_boundary_analysis(conf: cfg.ProcessingConfig):
             
         # Reshape to grid
         try:
-            # We need 'theta' for plot_set, so explicitly check it
-            # reshape_to_grid in reshaping.py should handle theta automatically now
+            # 2D 展开图默认使用弧长作为 Y 轴（由 R/Z 计算），不再强制需要 theta 列
             names = ['R', 'Z', 'phi', conf.data_name]
             
             xpoints = None
@@ -100,10 +99,14 @@ def run_boundary_analysis(conf: cfg.ProcessingConfig):
             if t_mapping and ts_str in t_mapping:
                 grid_data.time = t_mapping[ts_str]*conf.norm_factor
             
-            # Additional check for theta
-            if grid_data.theta is None:
-                print("  ! Warning: Theta data missing. plot_set requires theta.")
-                # We might proceed, but plot_set will likely skip the 2D map
+            # 仅在使用 theta 模式且缺少 theta 时提示；弧长模式可直接由 R/Z 计算
+            if (
+                grid_data.theta is None
+                and not (conf.use_arc_length and grid_data.arc_length is not None)
+            ):
+                print(
+                    "  ! Warning: Theta data missing; enable use_arc_length or provide theta."
+                )
             
         except Exception as e:
             print(f"  ✗ Reshape failed: {e}")

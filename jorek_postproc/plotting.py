@@ -287,7 +287,8 @@ def plot_heat_flux_analysis(
     Parameters
     ----------
     data : BoundaryQuantitiesData
-        处理后的边界数据 (必须包含theta信息)
+        处理后的边界数据。2D 展开图需要 theta 或 arc_length；默认 use_arc_length=True
+        时使用由 R/Z 计算的弧长作为 Y 轴，不需要 theta 列。
     config : PlottingConfig
     save_path : str
     regions : list of dict
@@ -295,16 +296,25 @@ def plot_heat_flux_analysis(
     """
     if config is None:
         config = PlottingConfig()
-        
-    if data.theta is None:
-        if debug: print("[Plotting] Warning: No theta data available, cannot plot phi-theta map.")
+
+    use_len = bool(getattr(config, "use_arc_length", False) and data.arc_length is not None)
+    if config.show_right_plot and data.theta is None and not use_len:
+        if debug:
+            print(
+                "[Plotting] Warning: No theta data available and arc_length is unavailable; "
+                "cannot plot phi-theta map."
+            )
         return
 
     if debug:
         print("[Plotting] Generating heat flux analysis plots...")
-        print(f"  Data shape: R{data.R.shape}, Z{data.Z.shape}, phi{data.phi.shape}, theta{data.theta.shape}, data{data.data.shape}")
+        theta_shape = data.theta.shape if data.theta is not None else None
+        print(f"  Data shape: R{data.R.shape}, Z{data.Z.shape}, phi{data.phi.shape}, theta{theta_shape}, data{data.data.shape}")
         print(f"  Data range: [{data.data.min():.2e}, {data.data.max():.2e}]")
-        print(f"  theta range: [{data.theta.min():.2e}, {data.theta.max():.2e}]")
+        if data.theta is not None:
+            print(f"  theta range: [{data.theta.min():.2e}, {data.theta.max():.2e}]")
+        if data.arc_length is not None:
+            print(f"  arc_length range: [{data.arc_length.min():.2e}, {data.arc_length.max():.2e}]")
     # 创建画布
     plt.rcParams.update({'font.size': 16}) # 增大字体
     
@@ -341,9 +351,10 @@ def plot_heat_flux_analysis(
             max_phi = (max_phi + np.pi) % (2.0 * np.pi) - np.pi
         
         # 计算Y轴的极值点坐标（可能使用了arc_length或theta）
-        if config.use_arc_length and data.arc_length is not None:
+        max_y = None
+        if use_len:
             max_y = data.arc_length[0, max_i_theta]
-        else:
+        elif data.theta is not None:
             max_y = data.theta[0, max_i_theta]
             
         max_info = {
@@ -363,7 +374,6 @@ def plot_heat_flux_analysis(
             if data.is_2d_grid():
                 R_pol = data.R[0, :]
                 Z_pol = data.Z[0, :]
-                theta_pol = data.theta[0, :]
             else:
                 if debug: print("Data is not grid, skipping R-Z plot")
                 if ax2 is None: return # nothing to plot
@@ -449,14 +459,13 @@ def plot_heat_flux_analysis(
         phi_axis = phi_axis[phi_order]
         
         # Determine Y-axis (Theta or Arc Length)
-        use_len = config.use_arc_length and data.arc_length is not None
         if use_len:
             if debug: print("[Plotting] Using Arc Length for Y-axis")
             y_axis_raw = data.arc_length[0, :]
             y_label = r'Length (m)'
         else:
             if debug: print("[Plotting] Using Theta for Y-axis")
-            y_axis_raw = data.theta[0, :] 
+            y_axis_raw = data.theta[0, :]
             y_label = r'$\theta$ (Poloidal Angle)'
     
         val = data.data[phi_order, :]
@@ -616,7 +625,7 @@ def plot_set(
     Parameters
     ----------
     data : BoundaryQuantitiesData
-        边界数据（需包含R, Z, phi, theta, data）
+        边界数据（需包含R, Z, phi, data；2D 展开图默认用弧长，不需要 theta）
     config : PlottingConfig, optional
         绘图配置
     save_path : str, optional

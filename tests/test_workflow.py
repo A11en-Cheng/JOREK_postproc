@@ -266,6 +266,28 @@ class TestLoadWorkflow:
             load_workflow(tmp_path / "nope.toml")
 
 
+class TestBoundaryExpressions:
+    def test_default_omits_theta_with_arc_length(self):
+        expected = ["R", "Z", "phi", "Psi_N", "heatF_tot_cd"]
+        assert wf_mod._boundary_expressions(
+            {"use_arc_length": True}, {}, "heatF_tot_cd"
+        ) == expected
+        assert wf_mod._boundary_expressions({}, {}, "heatF_tot_cd") == expected
+
+    def test_theta_mode_adds_theta(self):
+        assert wf_mod._boundary_expressions(
+            {"use_arc_length": False}, {}, "heatF_tot_cd"
+        ) == ["R", "Z", "phi", "theta", "Psi_N", "heatF_tot_cd"]
+        assert wf_mod._boundary_expressions(
+            {"use_arc_length": False}, {"expressions": ["R", "Z"]}, "q"
+        ) == ["R", "Z", "theta", "q"]
+
+    def test_explicit_expressions_respected(self):
+        assert wf_mod._boundary_expressions(
+            {"use_arc_length": True}, {"expressions": ["R", "Z", "theta"]}, "q"
+        ) == ["R", "Z", "theta", "q"]
+
+
 class TestParallelHelpers:
     def test_split_timesteps_contiguous(self):
         chunks = wf_mod._split_timesteps(
@@ -572,6 +594,43 @@ class TestBuildProcessingConfig:
         with pytest.raises(WorkflowConfigError):
             build_processing_config(wf, merged, data_file, tmp_path / "out")
 
+    def test_use_arc_length_default_true_and_override(self, tmp_path):
+        data_file = tmp_path / "data.dat"
+        data_file.write_text("", encoding="utf-8")
+        path = _write_config(
+            tmp_path,
+            """
+            [[tasks]]
+            name = "t"
+            type = "plot_set"
+            timesteps = [4200]
+            boundary_file = "data.dat"
+            """,
+        )
+        wf = load_workflow(path)
+        merged = wf_mod._merged_task(wf, wf.tasks[0])
+        conf = build_processing_config(wf, merged, data_file, tmp_path / "out")
+        assert conf.use_arc_length is True
+
+        path2 = tmp_path / "workflow2.toml"
+        path2.write_text(
+            textwrap.dedent(
+                """
+                [[tasks]]
+                name = "t"
+                type = "plot_set"
+                timesteps = [4200]
+                boundary_file = "data.dat"
+                use_arc_length = false
+                """
+            ),
+            encoding="utf-8",
+        )
+        wf2 = load_workflow(path2)
+        merged2 = wf_mod._merged_task(wf2, wf2.tasks[0])
+        conf2 = build_processing_config(wf2, merged2, data_file, tmp_path / "out")
+        assert conf2.use_arc_length is False
+
     def test_energy_impact_defaults_to_2d(self, tmp_path):
         data_file = tmp_path / "data.dat"
         data_file.write_text("", encoding="utf-8")
@@ -666,7 +725,7 @@ class TestRunWorkflow:
 
         assert run_workflow(wf) == 0
         assert len(scripts) == 1
-        assert "expressions R Z phi theta Psi_N heatF_tot_cd" in scripts[0]
+        assert "expressions R Z phi Psi_N heatF_tot_cd" in scripts[0]
         assert "boundary_quantities -3.1415 3.1415 64" in scripts[0]
         assert "for step 4200 do" in scripts[0]
         assert captured["task_type"] == "plot_set"

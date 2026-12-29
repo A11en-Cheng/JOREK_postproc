@@ -86,9 +86,17 @@ class TestScriptGeneration:
         lines = script.splitlines()
         assert lines[0] == "namelist input"
         assert "set nsub_bnd 4" in lines
-        assert "  expressions R Z phi theta Psi_N heatF_tot_cd" in lines
+        assert "  expressions R Z phi Psi_N heatF_tot_cd" in lines
         assert "  boundary_quantities -3.1415 3.1415 64" in lines
         assert "for step 4200 do" in lines
+
+        theta_script = build_boundary_quantities_script(
+            expressions=default_boundary_expressions(
+                "heatF_tot_cd", use_arc_length=False
+            ),
+            timesteps=[4200],
+        )
+        assert "  expressions R Z phi theta Psi_N heatF_tot_cd" in theta_script.splitlines()
 
         no_args = build_boundary_quantities_script(
             expressions=["R", "Z"],

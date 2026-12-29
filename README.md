@@ -52,6 +52,9 @@ python -m jorek_postproc run workflow.toml --emit-only  # 只生成 postproc 命
 - 支持的任务类型：`plot_set`（2D 展开图）、`standard`（3D surface/scatter）、
   `energy_impact`、`jorek2_postproc`（任意 Fortran postproc 命令脚本）。
 - 每个任务可设置 `enabled = true/false`（默认 `true`），设为 `false` 时执行时会跳过该任务。
+- 2D 展开图（`plot_set` / `energy_impact`）默认使用弧长 `use_arc_length = true` 作为 Y 轴，
+  弧长由 R/Z 计算，不需要 `theta` 列；需要极向角时可在任务中设 `use_arc_length = false`
+  （CLI 使用 `--no_arc_length`）。
 - 绘图任务设置 `use_jorek2_postproc = true` 时，会先在 `[jorek2_postproc].run_dir`
   中调用 `jorek2_postproc` 生成边界量数据，再自动定位产物并绘图；此时
   `boundary_file` 可省略（`[jorek2_postproc]` 的 `expressions`、`boundary_args`、

@@ -56,6 +56,55 @@ class TestPlottingModule:
         # It calls show() if no save_path
         assert mock_show.called
 
+    def test_plot_heat_flux_analysis_arc_length_without_theta(self, tmp_path):
+        """弧长模式下 theta 为 None 也能正常绘制 2D 展开图"""
+        n_phi, n_theta = 4, 8
+        phi_1d = np.linspace(-np.pi, np.pi, n_phi, endpoint=False)
+        theta_1d = np.linspace(0, 2 * np.pi, n_theta, endpoint=False)
+        PHI, THETA = np.meshgrid(phi_1d, theta_1d, indexing="ij")
+        R = 1.0 + 0.3 * np.cos(THETA)
+        Z = 0.3 * np.sin(THETA)
+        values = np.random.rand(n_phi, n_theta) * 1e6
+        arc_length = np.tile(np.linspace(0.0, 1.0, n_theta), (n_phi, 1))
+        data = BoundaryQuantitiesData(
+            R=R,
+            Z=Z,
+            phi=PHI,
+            data=values,
+            data_name="test_data",
+            grid_shape=(n_phi, n_theta),
+            theta=None,
+            arc_length=arc_length,
+        )
+        save_path = tmp_path / "arc_only.png"
+        config = PlottingConfig(use_arc_length=True, find_max=True, dpi=50)
+        plot_heat_flux_analysis(data, config, save_path=str(save_path))
+        assert save_path.is_file()
+
+    def test_plot_heat_flux_analysis_without_theta_or_arc_returns(self, tmp_path):
+        """既没有 theta 也没有 arc_length 时安全返回"""
+        n_phi, n_theta = 4, 8
+        phi_1d = np.linspace(-np.pi, np.pi, n_phi, endpoint=False)
+        theta_1d = np.linspace(0, 2 * np.pi, n_theta, endpoint=False)
+        PHI, THETA = np.meshgrid(phi_1d, theta_1d, indexing="ij")
+        R = 1.0 + 0.3 * np.cos(THETA)
+        Z = 0.3 * np.sin(THETA)
+        values = np.random.rand(n_phi, n_theta) * 1e6
+        data = BoundaryQuantitiesData(
+            R=R,
+            Z=Z,
+            phi=PHI,
+            data=values,
+            data_name="test_data",
+            grid_shape=(n_phi, n_theta),
+            theta=None,
+            arc_length=None,
+        )
+        save_path = tmp_path / "no_axis.png"
+        config = PlottingConfig(use_arc_length=True, dpi=50)
+        plot_heat_flux_analysis(data, config, save_path=str(save_path))
+        assert not save_path.exists()
+
     @patch('jorek_postproc.plotting.plt.show')
     def test_plot_surface_with_max_point(self, mock_show, sample_grid_data):
         """测试带有最大值标记的曲面绘图"""

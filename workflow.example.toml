@@ -42,7 +42,7 @@ parallel_workers = 1
 # boundary_quantities 本身基本是单线程，可设 omp_num_threads = 1。
 # omp_num_threads = 1
 # binary = ""                   # 留空时自动搜索 JOREK2_POSTPROC 环境变量、PATH、~/JOREK_code/*/jorek2_postproc
-# expressions = ["R", "Z", "phi", "theta", "Psi_N"]
+# expressions = ["R", "Z", "phi", "Psi_N"]  # 弧长模式默认不需要 theta；use_arc_length=false 时会自动补充 theta
 # boundary_args = ["-3.1415", "3.1415", "1080"]  # 传给 boundary_quantities；省略则仅输出 phi=0 单平面
 # nsub_bnd = 4
 # launcher = ""                 # 例如 "mpirun -np 1"，留空直接运行二进制
@@ -57,6 +57,8 @@ type = "plot_set"
 enabled = true                  # 设为 false 时跳过该任务
 timesteps = [4200, 4650]
 data_name = "heatF_tot_cd"
+# use_arc_length = true        # 默认 true：2D 展开图 Y 轴用弧长（由 R/Z 计算，不需要 theta 列）
+#                              # 设为 false 则使用极向角 theta 作为 Y 轴
 use_jorek2_postproc = true
 xpoints = [0.73, -0.877, 0.73, 0.877]
 # use_jorek_h5 = { time = 4200, plane = 9, field = "rho" }  # 左图叠加 jorek004200.h5 场

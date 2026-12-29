@@ -120,4 +120,4 @@ class PlottingConfig:
     plot_max_slice: bool = False
     show_left_plot: bool = True
     show_right_plot: bool = True
-    use_arc_length: bool = False
+    use_arc_length: bool = True

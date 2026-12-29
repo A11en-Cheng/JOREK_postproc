@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Union
 
 
-DEFAULT_BASE_EXPRESSIONS = ("R", "Z", "phi", "theta", "Psi_N")
+DEFAULT_BASE_EXPRESSIONS = ("R", "Z", "phi", "Psi_N")
 DEFAULT_POSTPROC_DIR = "postproc"
 DEFAULT_NAMELIST = "input"
 DEFAULT_UNITS = "jorek"
@@ -166,9 +166,21 @@ def build_command_script(
     return "\n".join(lines) + "\n"
 
 
-def default_boundary_expressions(data_name: str) -> List[str]:
-    """Build the default expression list needed by the Python plotting pipeline."""
-    expressions = list(DEFAULT_BASE_EXPRESSIONS)
+def default_boundary_expressions(
+    data_name: str,
+    use_arc_length: bool = True,
+) -> List[str]:
+    """
+    Build the default expression list needed by the Python plotting pipeline.
+
+    When ``use_arc_length`` is true (the default) the 2D unfolded plots use the
+    arc length computed from R/Z, so the ``theta`` column is not requested.
+    Pass ``use_arc_length=False`` to include ``theta`` for the theta-axis mode.
+    """
+    expressions = ["R", "Z", "phi"]
+    if not use_arc_length:
+        expressions.append("theta")
+    expressions.append("Psi_N")
     if data_name and data_name not in expressions:
         expressions.append(data_name)
     return expressions

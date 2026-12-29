@@ -71,7 +71,7 @@ class ProcessingConfig:
     dim: Optional[str] = None # '2d' or '3d'
     show_left_plot: bool = True
     show_right_plot: bool = True
-    use_arc_length: bool = False
+    use_arc_length: bool = True
     use_jorek_h5: Optional[str] = None
     iplane: int = 1
     field: str = 'psi'
@@ -118,7 +118,8 @@ def create_parser() -> argparse.ArgumentParser:
         epilog="""
 示例使用:
   jorek_postproc -f boundary_quantities_s04200.dat -t 4200 --dim 3d
-  jorek_postproc -f boundary_quantities.dat -t 5000 --mode plot_set --use_arc_length
+  jorek_postproc -f boundary_quantities.dat -t 5000 --mode plot_set
+  jorek_postproc -f boundary_quantities.dat -t 5000 --mode plot_set --no_arc_length
   jorek_postproc -f boundary_quantities.dat -m energy_impact --dim 2d --log_norm
 
 工作流配置模式:
@@ -187,9 +188,17 @@ def create_parser() -> argparse.ArgumentParser:
     )
     group_dim.add_argument(
         "--use_arc_length",
+        dest="use_arc_length",
         action='store_true',
-        default=False,
-        help="使用弧长(Arc Length)作为Y轴 (仅2D模式有效)"
+        default=True,
+        help="[2D] 使用弧长(Arc Length)作为Y轴 (默认开启)"
+    )
+    group_dim.add_argument(
+        "--no_arc_length",
+        "--use_theta",
+        dest="use_arc_length",
+        action='store_false',
+        help="[2D] 使用极向角 theta 作为Y轴 (关闭默认的弧长模式)"
     )
     group_dim.add_argument(
         "--plot_surface",

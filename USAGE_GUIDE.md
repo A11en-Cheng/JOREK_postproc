@@ -402,6 +402,7 @@ python -m jorek_postproc.cli -f <文件路径> -t <时间步> -n <变量名> [�
 - `--log_norm`: (可选) 是否对绘图启用对数分布着色（处理相差悬殊的数值级必备）
 - `--limits`: (可选) 限定物理量上下限（如 `--limits 1e5 3e8`）
 - `-o, --output`: (可选) 图片导出目录
+- `--no_arc_length` (别名 `--use_theta`): (可选) 2D 展开图改用 theta 作为 Y 轴；默认使用弧长
 - `--debug`: (可选) 开启详细调试打印信息
 
 ## 工作流配置模式（TOML）
@@ -438,7 +439,7 @@ units = "jorek"         # "jorek" / "si" / "none"
 postproc_dir = "postproc"
 # binary = "/path/to/jorek2_postproc"  # 留空则自动搜索
 # boundary_args = ["-3.1415", "3.1415", "1080"]
-# expressions = ["R", "Z", "phi", "theta", "Psi_N"]
+# expressions = ["R", "Z", "phi", "Psi_N"]  # 弧长模式不需要 theta，关闭 use_arc_length 时会自动补充 theta
 
 [[tasks]]
 name = "heatflux_2d"
@@ -470,9 +471,13 @@ overall = true
 
 **与 jorek2_postproc 集成**:
 - 绘图任务设置 `use_jorek2_postproc = true` 时，工作流自动生成
-  `boundary_quantities` 命令脚本（表达式自动包含 `R Z phi theta` 及任务的
-  `data_name`），在 `run_dir` 下以子进程方式调用 `jorek2_postproc`，保存脚本与日志到
-  任务输出目录，然后自动定位生成的 `boundary_quantities*.dat` 并绘图。
+  `boundary_quantities` 命令脚本，在 `run_dir` 下以子进程方式调用 `jorek2_postproc`，
+  保存脚本与日志到任务输出目录，然后自动定位生成的 `boundary_quantities*.dat` 并绘图。
+  默认表达式为 `R Z phi Psi_N` 加任务的 `data_name`；若任务设置 `use_arc_length = false`
+  （使用 theta 模式），会自动补充 `theta` 列。
+- 2D 展开图默认使用弧长（`use_arc_length = true`），弧长由重整化后的 R/Z 坐标直接计算，
+  因此**不需要** `theta` 列；若显式设置 `use_arc_length = false`，则改用 `theta` 作为 Y 轴。
+  CLI 对应选项为默认开启，可用 `--no_arc_length`（或 `--use_theta`）切回 theta 模式。
 - `jorek2_postproc` 可执行文件查找顺序：配置 `binary` → 环境变量 `JOREK2_POSTPROC`
   → `PATH` → `~/JOREK_code/*/jorek2_postproc`；也可以在 `[jorek2_postproc]` 中设置
   `launcher = "mpirun -np 1"` 指定启动方式。

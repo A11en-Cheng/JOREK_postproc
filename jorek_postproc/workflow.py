@@ -34,12 +34,12 @@ except ModuleNotFoundError:  # pragma: no cover - Python < 3.11 fallback
 
 from .config import ProcessingConfig
 from .jorek_runner import (
-    DEFAULT_BASE_EXPRESSIONS,
     DEFAULT_NAMELIST,
     DEFAULT_POSTPROC_DIR,
     DEFAULT_UNITS,
     build_boundary_quantities_script,
     build_command_script,
+    default_boundary_expressions,
     find_boundary_output,
     find_postproc_binary,
     merge_boundary_quantity_files,
@@ -455,16 +455,25 @@ def _flatten_command_lines(value: Any, field_name: str) -> List[str]:
     )
 
 
-def _boundary_expressions(settings: Dict[str, Any], data_name: str) -> List[str]:
+def _boundary_expressions(
+    task: Dict[str, Any],
+    settings: Dict[str, Any],
+    data_name: str,
+) -> List[str]:
+    use_arc_length = bool(task.get("use_arc_length", True))
     raw = settings.get("expressions")
     if raw is None:
-        expressions = list(DEFAULT_BASE_EXPRESSIONS)
+        expressions = default_boundary_expressions(
+            data_name, use_arc_length=use_arc_length
+        )
     elif isinstance(raw, str):
-        expressions = raw.split()
+        expressions = [item for item in raw.split() if item]
     elif isinstance(raw, (list, tuple)):
         expressions = [str(item).strip() for item in raw if str(item).strip()]
     else:
         raise WorkflowConfigError("expressions 必须是字符串或字符串数组")
+    if not use_arc_length and "theta" not in expressions:
+        expressions.append("theta")
     if data_name and data_name not in expressions:
         expressions.append(data_name)
     return expressions
@@ -476,7 +485,7 @@ def _build_boundary_postproc_script(
     timesteps: Sequence[str],
 ) -> str:
     data_name = str(task.get("data_name", DEFAULT_DATA_NAME))
-    expressions = _boundary_expressions(settings, data_name)
+    expressions = _boundary_expressions(task, settings, data_name)
     return build_boundary_quantities_script(
         expressions=expressions,
         timesteps=timesteps,
@@ -679,7 +688,7 @@ def build_processing_config(
         dim=dim,
         show_left_plot=show_left,
         show_right_plot=show_right,
-        use_arc_length=bool(task.get("use_arc_length", False)),
+        use_arc_length=bool(task.get("use_arc_length", True)),
         use_jorek_h5=use_jorek_h5,
         iplane=iplane,
         field=field,

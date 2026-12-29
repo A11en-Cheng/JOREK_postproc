@@ -192,6 +192,21 @@ class TestLoadWorkflow:
         with pytest.raises(WorkflowConfigError):
             load_workflow(path)
 
+    def test_enabled_must_be_bool(self, tmp_path):
+        path = _write_config(
+            tmp_path,
+            """
+            [[tasks]]
+            name = "t1"
+            type = "plot_set"
+            timesteps = [4200]
+            boundary_file = "data.dat"
+            enabled = "yes"
+            """,
+        )
+        with pytest.raises(WorkflowConfigError):
+            load_workflow(path)
+
     def test_missing_file(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             load_workflow(tmp_path / "nope.toml")
@@ -497,6 +512,57 @@ class TestRunWorkflow:
         assert "set_postproc_dir postproc_custom" in lines
         assert lines.index("set surfaces 100") < lines.index("for step 4200 do") < lines.index("  fluxsurfaces")
 
+    def test_disabled_task_is_skipped(self, tmp_path, monkeypatch, capsys):
+        data_file = tmp_path / "data.dat"
+        data_file.write_text("", encoding="utf-8")
+        path = _write_config(
+            tmp_path,
+            """
+            [[tasks]]
+            name = "disabled_plot"
+            type = "plot_set"
+            enabled = false
+            timesteps = [4200]
+            boundary_file = "data.dat"
+
+            [[tasks]]
+            name = "disabled_postproc"
+            type = "jorek2_postproc"
+            enabled = false
+            timesteps = [4200]
+            body = ["fluxsurfaces"]
+
+            [[tasks]]
+            name = "active_plot"
+            type = "plot_set"
+            timesteps = [4200]
+            boundary_file = "data.dat"
+            """,
+        )
+        wf = load_workflow(path)
+        seen = []
+        monkeypatch.setattr(
+            wf_mod,
+            "run_command_script",
+            lambda *a, **k: pytest.fail("禁用的 postproc 任务不应执行"),
+        )
+        monkeypatch.setattr(
+            wf_mod,
+            "_execute_plot_task",
+            lambda conf, task_type: seen.append(Path(conf.output_dir).name),
+        )
+
+        assert run_workflow(wf) == 0
+        assert seen == ["active_plot"]
+        out = capsys.readouterr().out
+        assert "[SKIP] disabled_plot" in out
+        assert "[SKIP] disabled_postproc" in out
+        assert "[OK] active_plot" in out
+
+        seen.clear()
+        assert run_workflow(wf, only=["disabled_plot"]) == 0
+        assert seen == []
+
     def test_missing_boundary_file_fails_task(self, tmp_path, monkeypatch):
         path = _write_config(
             tmp_path,
@@ -550,6 +616,23 @@ class TestWorkflowCli:
             """,
         )
         assert workflow_cli([str(path), "--dry-run"]) == 0
+
+    def test_list_marks_disabled(self, tmp_path, capsys):
+        data_file = tmp_path / "data.dat"
+        data_file.write_text("", encoding="utf-8")
+        path = _write_config(
+            tmp_path,
+            """
+            [[tasks]]
+            name = "off_task"
+            type = "plot_set"
+            enabled = false
+            timesteps = [4200]
+            boundary_file = "data.dat"
+            """,
+        )
+        assert workflow_cli([str(path), "--list"]) == 0
+        assert "[disabled]" in capsys.readouterr().out
 
     def test_missing_config_returns_error(self, tmp_path):
         assert workflow_cli([str(tmp_path / "missing.toml")]) == 1

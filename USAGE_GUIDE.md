@@ -456,6 +456,11 @@ dim = "3d"
 overall = true
 ```
 
+**任务开关**:
+- 每个 `[[tasks]]` 都可以写 `enabled = true`（默认）或 `enabled = false`。
+- `enabled = false` 的任务会在执行时跳过，汇总中标记为 `[SKIP]`，`--list` 中标记为 `[disabled]`。
+- 禁用任务仍会做基本的配置格式校验，方便之后直接改回 `true` 启用。
+
 **任务类型**:
 - `plot_set`: 2D 展开图 + JOREK HDF5 叠加（可选 `use_jorek_h5 = { time = 4200, plane = 9, field = "rho" }`）。
 - `standard`: 3D surface（默认）或散点图（`plot_scatter = true`）。

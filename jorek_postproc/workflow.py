@@ -67,6 +67,7 @@ POSTPROC_OPTION_KEYS = {
 COMMON_TASK_KEYS = {
     "name",
     "type",
+    "enabled",
     "timesteps",
     "data_name",
     "device",
@@ -119,6 +120,7 @@ POSTPROC_TASK_KEYS = COMMON_TASK_KEYS | {
 DEFAULTABLE_KEYS = PLOT_TASK_KEYS - {
     "name",
     "type",
+    "enabled",
     "timesteps",
     "boundary_file",
     "output_dir",
@@ -289,6 +291,11 @@ def load_workflow(config_path: Any) -> WorkflowConfig:
 
         allowed = POSTPROC_TASK_KEYS if task_type == "jorek2_postproc" else PLOT_TASK_KEYS
         _check_mapping(raw_task, "任务 '{}'".format(name), allowed)
+
+        if "enabled" in raw_task and not isinstance(raw_task["enabled"], bool):
+            raise WorkflowConfigError(
+                "任务 '{}' 的 enabled 必须是布尔值 (true/false)".format(name)
+            )
 
         if "postproc" in raw_task:
             _check_mapping(
@@ -877,27 +884,31 @@ def run_workflow(
             )
         tasks = [task for task in tasks if task["name"] in wanted]
 
-    results: List[Tuple[str, bool, str]] = []
+    results: List[Tuple[str, str, str]] = []
     for task in tasks:
         print("=" * 70)
         print("任务: {}  (type={})".format(task["name"], task["type"]))
         print("=" * 70)
+        if not task.get("enabled", True):
+            detail = "enabled = false，已跳过"
+            results.append((task["name"], "SKIP", detail))
+            print("○ 任务 '{}' 已禁用，跳过".format(task["name"]))
+            continue
         try:
             detail = _run_task(wf, task, dry_run=dry_run, emit_only=emit_only)
-            results.append((task["name"], True, detail))
+            results.append((task["name"], "OK", detail))
             print("✓ 任务 '{}' 完成: {}".format(task["name"], detail))
         except Exception as exc:  # noqa: BLE001 - 汇总每个任务的错误
             detail = "{}: {}".format(type(exc).__name__, exc)
-            results.append((task["name"], False, detail))
+            results.append((task["name"], "FAIL", detail))
             print("✗ 任务 '{}' 失败: {}".format(task["name"], detail))
 
     print("=" * 70)
     print("工作流汇总:")
-    for name, ok, detail in results:
-        status = "OK" if ok else "FAIL"
+    for name, status, detail in results:
         print("  [{}] {}: {}".format(status, name, detail))
     print("=" * 70)
-    return 0 if all(ok for _, ok, _ in results) else 1
+    return 0 if all(status != "FAIL" for _, status, _ in results) else 1
 
 
 # ---------------------------------------------------------------------------
@@ -960,6 +971,8 @@ def workflow_cli(argv: Optional[Sequence[str]] = None) -> int:
             extra = ""
             if "timesteps" in task:
                 extra = "  timesteps={}".format(normalize_timesteps(task["timesteps"]))
+            if not task.get("enabled", True):
+                extra += "  [disabled]"
             print("  - {}  (type={}){}".format(task["name"], task["type"], extra))
         return 0
 

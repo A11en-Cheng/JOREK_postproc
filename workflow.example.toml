@@ -40,6 +40,7 @@ postproc_dir = "postproc"
 [[tasks]]
 name = "heatflux_2d"
 type = "plot_set"
+enabled = true                  # 设为 false 时跳过该任务
 timesteps = [4200, 4650]
 data_name = "heatF_tot_cd"
 use_jorek2_postproc = true
@@ -52,6 +53,7 @@ xpoints = [0.73, -0.877, 0.73, 0.877]
 [[tasks]]
 name = "heatflux_3d"
 type = "standard"
+enabled = true
 timesteps = [4200]
 data_name = "heatF_tot_cd"
 boundary_file = "/home/ac_desktop/syncfiles/postproc_152/boundary_quantities_s04200.dat"
@@ -65,6 +67,7 @@ overall = true
 [[tasks]]
 name = "energy_impact"
 type = "energy_impact"
+enabled = true
 timesteps = "4200:4680:240"
 data_name = "heatF_tot_cd"
 boundary_file = "/home/ac_desktop/syncfiles/postproc_152/boundary_quantities_s04200.dat"
@@ -79,6 +82,7 @@ limits = [1e5, 3e8]
 [[tasks]]
 name = "flux_surfaces"
 type = "jorek2_postproc"
+enabled = true
 timesteps = [4200]
 # 也可在任务内覆盖全局 [jorek2_postproc] 的 run_dir/binary/namelist/units 等设置
 postproc_dir = "postproc_fluxsurfaces"
